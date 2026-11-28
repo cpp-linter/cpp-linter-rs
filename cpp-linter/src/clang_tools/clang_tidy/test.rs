@@ -897,6 +897,9 @@ fn tidy_failure_reasons() {
     assert!(tidy_failure(false, compiler_errors, &[dummy_note("demo.cpp", vec![])]).is_none());
     // a .clang-tidy file can turn off all checks for some folders
     assert!(tidy_failure(false, "Error: no checks enabled.\n", &[]).is_none());
+    // but not a crash that only mentions those words
+    let crash = "LLVM ERROR: Cannot chdir into \"/gone/no checks enabled/build\"!\n";
+    assert!(tidy_failure(false, crash, &[]).is_some());
     // a normal run, with or without a summary
     assert!(tidy_failure(true, "", &[]).is_none());
     assert!(tidy_failure(true, "2 warnings generated.\n", &[]).is_none());

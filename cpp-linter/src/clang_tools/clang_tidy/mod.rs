@@ -733,7 +733,11 @@ pub(crate) fn tidy_failure(
     notes: &[TidyNotification],
 ) -> Option<String> {
     let skipped = stderr.contains("Compile command not found.");
-    let crashed = !success && notes.is_empty() && !stderr.contains("no checks enabled");
+    let crashed = !success
+        && notes.is_empty()
+        && !stderr
+            .lines()
+            .any(|line| line.trim() == "Error: no checks enabled.");
     if !skipped && !crashed {
         return None;
     }
