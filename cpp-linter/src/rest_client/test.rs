@@ -1189,3 +1189,37 @@ fn tidy_failure_feedback() {
         assert!(!comment.contains("How to fix"), "{comment}");
     }
 }
+
+#[test]
+fn tidy_failure_on_two_files() {
+    let files = ["a.cpp", "b.cpp"]
+        .map(|name| {
+            let mut file = FileObj::new(PathBuf::from(name));
+            file.tidy_advice = Some(TidyAdvice {
+                failed: true,
+                ..Default::default()
+            });
+            Arc::new(Mutex::new(file))
+        })
+        .to_vec();
+    let comment = RestClient::make_comment(
+        &files,
+        0,
+        2,
+        &dummy_versions(),
+        None,
+        false,
+        "file".into(),
+        true,
+    )
+    .unwrap();
+    assert!(
+        comment.contains("clang-tidy did not analyze 2 files, so they were not checked."),
+        "{comment}"
+    );
+    assert!(comment.contains("no entry for these files"), "{comment}");
+    assert!(
+        comment.contains("| clang-tidy failed on 2 files |"),
+        "{comment}"
+    );
+}

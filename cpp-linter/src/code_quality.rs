@@ -548,6 +548,31 @@ mod test {
     }
 
     #[test]
+    fn tidy_failure_in_report() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let mut failed = FileObj::new(PathBuf::from("src/failed.cpp"));
+        failed.tidy_advice = Some(TidyAdvice {
+            failed: true,
+            ..Default::default()
+        });
+        let files = [Arc::new(Mutex::new(failed))];
+        let report = CodeQualityReport::new(&files, "llvm", tmp_dir.path(), Path::new("")).unwrap();
+        let json = to_json(&report);
+        let issues = json.as_array().unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0]["check_name"], "clang-tidy");
+        assert_eq!(issues[0]["severity"], "major");
+        assert_eq!(issues[0]["location"]["path"], "src/failed.cpp");
+        assert_eq!(issues[0]["location"]["lines"]["begin"], 1);
+        assert!(
+            issues[0]["description"]
+                .as_str()
+                .unwrap()
+                .starts_with("clang-tidy did not analyze this file")
+        );
+    }
+
+    #[test]
     fn fingerprint_ignores_line_numbers() {
         let tmp_dir = tempfile::tempdir().unwrap();
         let files = make_files(tmp_dir.path());
