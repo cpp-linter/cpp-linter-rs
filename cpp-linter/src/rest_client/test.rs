@@ -1222,4 +1222,23 @@ fn tidy_failure_on_two_files() {
         comment.contains("| clang-tidy failed on 2 files |"),
         "{comment}"
     );
+
+    // without room for the list of files
+    let head = comment.find("\n<details").unwrap();
+    let limited = RestClient::make_comment(
+        &files,
+        0,
+        2,
+        &dummy_versions(),
+        Some((head + USER_OUTREACH.len() + OMITTED_RESERVE + 100) as u64),
+        false,
+        "file".into(),
+        true,
+    )
+    .unwrap();
+    assert!(!limited.contains("**`a.cpp`**"), "{limited}");
+    assert!(
+        limited.contains("2 more are not shown here because the comment would be too long."),
+        "{limited}"
+    );
 }
