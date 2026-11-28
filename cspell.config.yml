@@ -10,6 +10,7 @@ words:
   - Boolish
   - bugprone
   - cdylib
+  - chdir
   - choco
   - chrono
   - clippy
