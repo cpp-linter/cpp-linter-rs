@@ -191,10 +191,17 @@ impl TidyNotification {
 }
 
 /// A struct to hold notification from clang-tidy about a single file
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TidyAdvice {
     /// A list of notifications parsed from clang-tidy stdout.
     pub notes: Vec<TidyNotification>,
+
+    /// Is `true` if clang-tidy did not analyze the file (see [`tidy_failure()`]).
+    ///
+    /// Such a file has no [`TidyAdvice::notes`], but it still counts as a failed
+    /// clang-tidy check, so an out-of-date or empty compilation database does not
+    /// pass silently.
+    pub failed: bool,
 }
 
 impl TidyAdvice {
@@ -328,6 +335,9 @@ pub fn tally_tidy_advice(files: &[Arc<Mutex<FileObj>>]) -> Result<u64, String> {
     for file in files {
         let file = file.lock().map_err(|e| e.to_string())?;
         if let Some(advice) = &file.tidy_advice {
+            if advice.failed {
+                total += 1;
+            }
             for tidy_note in &advice.notes {
                 let file_path = PathBuf::from(&tidy_note.filename);
                 if file_path == file.name {
@@ -703,6 +713,48 @@ fn read_exported_fixes(fixes_path: &Path) -> Result<ExportedFixes, ClangCaptureE
     })
 }
 
+/// Find out whether clang-tidy failed to analyze a file, from how it exited.
+///
+/// Returns the part of clang-tidy's `stderr` that explains the failure, or [`None`]
+/// if clang-tidy analyzed the file.
+///
+/// clang-tidy exits with an error and reports nothing when it crashes, for example
+/// when the compilation database names a build directory that does not exist
+/// ("LLVM ERROR: Cannot chdir into ..."). It exits successfully but skips the file
+/// when the compilation database has no entry to compile it with (for example an
+/// empty `compile_commands.json`). Either way, the file was not checked.
+///
+/// A non-zero exit with notes is not a failure: clang-tidy also exits with an error
+/// when it reports compiler errors. Neither is "no checks enabled", which is how a
+/// `.clang-tidy` file turns clang-tidy off for some folders.
+pub(crate) fn tidy_failure(
+    success: bool,
+    stderr: &str,
+    notes: &[TidyNotification],
+) -> Option<String> {
+    let skipped = stderr.contains("Compile command not found.");
+    let crashed = !success && notes.is_empty() && !stderr.contains("no checks enabled");
+    if !skipped && !crashed {
+        return None;
+    }
+    // Leave out a crash's stack dump.
+    let reason = stderr
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .take_while(|line| {
+            !line.starts_with("PLEASE submit a bug report") && !line.starts_with("Stack dump:")
+        })
+        .take(10)
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(if reason.is_empty() {
+        String::from("clang-tidy exited with an error and reported nothing")
+    } else {
+        reason
+    })
+}
+
 /// Run clang-tidy, then parse and return it's output.
 ///
 /// clang-tidy is not allowed to modify any files.
@@ -776,6 +828,24 @@ pub fn run_clang_tidy(
         &clang_params.database_json,
         &clang_params.repo_root,
     )?;
+    if let Some(reason) = tidy_failure(
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stderr),
+        &notes,
+    ) {
+        logs.push((
+            log::Level::Warn,
+            format!(
+                "clang-tidy did not analyze {file_name}; counting it as a failed check:\n{reason}"
+            ),
+        ));
+        remove_file_if_exists(&fixes_path)?;
+        file.tidy_advice = Some(TidyAdvice {
+            failed: true,
+            ..Default::default()
+        });
+        return Ok((logs, TidyFixes::default()));
+    }
 
     let fixes = read_exported_fixes(&fixes_path)?;
     let working_dir = std::path::absolute(&clang_params.repo_root)
@@ -787,7 +857,10 @@ pub fn run_clang_tidy(
     if clang_params.gen_patch {
         file.patched_path = Some(write_cache(clang_params, &file.name, &patched)?);
     }
-    file.tidy_advice = Some(TidyAdvice { notes });
+    file.tidy_advice = Some(TidyAdvice {
+        notes,
+        failed: false,
+    });
     Ok((logs, tidy_fixes))
 }
 

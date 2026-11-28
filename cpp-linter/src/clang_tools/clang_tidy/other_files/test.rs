@@ -179,6 +179,7 @@ fn not_analyzed() {
     let mut source = FileObj::new(PathBuf::from("fix.cpp"));
     source.tidy_advice = Some(TidyAdvice {
         notes: vec![source_note()],
+        ..Default::default()
     });
     let files = as_files(vec![source]);
     let mut without_note = header_fix(tmp.path());

@@ -301,9 +301,7 @@ pub fn apply_other_file_fixes(
             file.patched_path = Some(write_cache(clang_params, &file.name, &patched)?);
         }
         let name = file.name.to_string_lossy().replace('\\', "/");
-        let advice = file
-            .tidy_advice
-            .get_or_insert_with(|| TidyAdvice { notes: vec![] });
+        let advice = file.tidy_advice.get_or_insert_with(TidyAdvice::default);
         for note in notes {
             merge_note(&mut advice.notes, note, &name);
         }

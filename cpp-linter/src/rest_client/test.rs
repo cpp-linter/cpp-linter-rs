@@ -99,7 +99,10 @@ async fn create_comment(is_lgtm: bool) -> (String, String) {
                 fixed_lines: vec![],
                 skipped_fixes: vec![],
             }];
-            file.tidy_advice = Some(TidyAdvice { notes });
+            file.tidy_advice = Some(TidyAdvice {
+                notes,
+                ..Default::default()
+            });
             file.format_advice = Some(FormatAdvice {
                 #[allow(clippy::single_range_in_vec_init)]
                 replacements: vec![1..=2],
@@ -194,6 +197,7 @@ fn make_dummy_files(severity: &str) -> Vec<Arc<Mutex<FileObj>>> {
             fixed_lines: vec![1],
             skipped_fixes: vec![],
         }],
+        ..Default::default()
     });
     file.format_advice = Some(FormatAdvice {
         #[allow(clippy::single_range_in_vec_init)]
@@ -614,6 +618,7 @@ fn findings_without_formatting() {
         format_failed: false,
         format_lines: vec![],
         tidy_notes: vec![],
+        tidy_failed: false,
     }]);
     // a backtick can't go in a code span, so the name is escaped instead
     assert_eq!(findings.0[0].display_name(), "odd\\`name.cpp");
@@ -1136,4 +1141,51 @@ async fn ignored_untracked_file_is_not_read() {
 
     let names: Vec<PathBuf> = files.unwrap().into_iter().map(|f| f.name).collect();
     assert_eq!(names, vec![PathBuf::from("src/ok.cpp")]);
+}
+
+#[test]
+fn tidy_failure_feedback() {
+    let file = FileObj::new(PathBuf::from("tests/demo/demo.cpp"));
+    let file = Arc::new(Mutex::new(file));
+    file.lock().unwrap().tidy_advice = Some(TidyAdvice {
+        failed: true,
+        ..Default::default()
+    });
+    let files = vec![file];
+    let annotations = RestClient::make_annotations(&files, "file".into()).unwrap();
+    assert_eq!(annotations.len(), 1);
+    assert!(matches!(annotations[0].severity, AnnotationLevel::Warning));
+    assert_eq!(annotations[0].title.as_deref(), Some("clang-tidy"));
+    for has_database in [false, true] {
+        let comment = RestClient::make_comment(
+            &files,
+            0,
+            1,
+            &dummy_versions(),
+            None,
+            false,
+            "file".into(),
+            has_database,
+        )
+        .unwrap();
+        assert!(
+            comment.contains("| clang-tidy failed on 1 file |"),
+            "{comment}"
+        );
+        assert!(comment.contains("/m/hf.png"), "{comment}");
+        assert!(
+            comment.contains("clang-tidy did not analyze 1 file, so it was not checked."),
+            "{comment}"
+        );
+        assert_eq!(
+            comment.contains("The compilation database may be out of date"),
+            has_database,
+            "{comment}"
+        );
+        assert!(
+            comment.contains("**`tests/demo/demo.cpp`**: clang-tidy did not analyze this file"),
+            "{comment}"
+        );
+        assert!(!comment.contains("How to fix"), "{comment}");
+    }
 }

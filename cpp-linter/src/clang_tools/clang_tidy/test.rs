@@ -18,7 +18,8 @@ use crate::{
 
 use super::{
     CLANG_DIAGNOSTICS_URL, ClangCaptureError, CompilationUnit, ExportedFixes, FixPaths,
-    NOTE_HEADER, OtherFileFix, Replacement, TidyNotification, apply_fixes, run_clang_tidy,
+    NOTE_HEADER, OtherFileFix, Replacement, TidyAdvice, TidyNotification, apply_fixes,
+    run_clang_tidy, tally_tidy_advice, tidy_failure,
 };
 
 #[test]
@@ -285,6 +286,7 @@ fn tally_counts_matching_notes() {
             // does not match the file name -> not counted
             dummy_note("other.cpp", vec![]),
         ],
+        ..Default::default()
     });
     let files = vec![Arc::new(Mutex::new(file))];
     assert_eq!(tally_tidy_advice(&files).unwrap(), 1);
@@ -296,6 +298,7 @@ fn suggestion_help_with_and_without_fixes() {
 
     let advice = TidyAdvice {
         notes: vec![dummy_note("demo.cpp", vec![5])],
+        ..Default::default()
     };
     // A fixed line within the range yields the severity, the diagnostic and the rationale.
     let help = advice.get_suggestion_help(1, 10);
@@ -328,7 +331,10 @@ fn suggestion_help_lists_a_multi_line_fix_once() {
         file: "demo.h".to_string(),
         reason: "it is not one of the analyzed files".to_string(),
     });
-    let advice = TidyAdvice { notes: vec![note] };
+    let advice = TidyAdvice {
+        notes: vec![note],
+        ..Default::default()
+    };
     let help = advice.get_suggestion_help(1, 10);
     assert_eq!(help.matches("a dummy rationale").count(), 1);
     assert_eq!(help.matches("/m/w.png\"> Part of this fix").count(), 1);
@@ -346,7 +352,10 @@ fn suggestion_help_with_skipped_fixes() {
         file: "demo.h".to_string(),
         reason: "it is not one of the analyzed files".to_string(),
     });
-    let advice = TidyAdvice { notes: vec![note] };
+    let advice = TidyAdvice {
+        notes: vec![note],
+        ..Default::default()
+    };
     let help = advice.get_suggestion_help(5, 5);
     assert!(help.contains(
         "/m/w.png\"> Part of this fix was not applied to `demo.h` \
@@ -860,4 +869,141 @@ Diagnostics:
     assert!(logs.is_empty(), "{logs:#?}");
     assert!(tidy_fixes.others.is_empty());
     assert_eq!(notes[0].fixed_lines, vec![2]);
+}
+
+#[test]
+fn tidy_failure_reasons() {
+    // a crash: the stack dump is left out
+    let crash = "LLVM ERROR: Cannot chdir into \"/gone/build\"!\n\
+        PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/\n\
+        Stack dump:\n0.\tProgram arguments: clang-tidy demo.cpp\n";
+    assert_eq!(
+        tidy_failure(false, crash, &[]).unwrap(),
+        "LLVM ERROR: Cannot chdir into \"/gone/build\"!"
+    );
+    // a file without an entry in the compilation database is skipped
+    let skipped = "Skipping /repo/demo.cpp. Compile command not found.\n";
+    assert_eq!(
+        tidy_failure(true, skipped, &[]).unwrap(),
+        "Skipping /repo/demo.cpp. Compile command not found."
+    );
+    // an error exit without any explanation
+    assert_eq!(
+        tidy_failure(false, "", &[]).unwrap(),
+        "clang-tidy exited with an error and reported nothing"
+    );
+    // compiler errors make clang-tidy exit with an error, but they are findings
+    let compiler_errors = "1 error generated.\nError while processing demo.cpp.\n";
+    assert!(tidy_failure(false, compiler_errors, &[dummy_note("demo.cpp", vec![])]).is_none());
+    // a .clang-tidy file can turn off all checks for some folders
+    assert!(tidy_failure(false, "Error: no checks enabled.\n", &[]).is_none());
+    // a normal run, with or without a summary
+    assert!(tidy_failure(true, "", &[]).is_none());
+    assert!(tidy_failure(true, "2 warnings generated.\n", &[]).is_none());
+}
+
+#[test]
+fn tally_counts_failed_files() {
+    let mut failed = FileObj::new(PathBuf::from("demo.cpp"));
+    failed.tidy_advice = Some(TidyAdvice {
+        failed: true,
+        ..Default::default()
+    });
+    let mut found = FileObj::new(PathBuf::from("demo.cpp"));
+    found.tidy_advice = Some(TidyAdvice {
+        notes: vec![dummy_note("demo.cpp", vec![])],
+        ..Default::default()
+    });
+    let files = [failed, found].map(|file| Arc::new(Mutex::new(file)));
+    assert_eq!(tally_tidy_advice(&files).unwrap(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn tidy_crash_counts_as_failed() {
+    let tmp_workspace = crate::test_common::setup_tmp_workspace();
+    let tools_dir = tempfile::tempdir().unwrap();
+    let fake_tidy = crate::test_common::make_fake_tool(
+        tools_dir.path(),
+        "clang-tidy",
+        r#"printf 'LLVM ERROR: Cannot chdir into "/gone/build"!\nStack dump:\n0. clang-tidy\n' >&2; exit 134"#,
+    );
+    let mut clang_params = make_clang_params(tmp_workspace.path(), Some(fake_tidy));
+    clang_params.gen_patch = true;
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo/demo.cpp")));
+    let mut file = file.lock().unwrap();
+    let (logs, fixes) = run_clang_tidy(&mut file, &clang_params).unwrap();
+    let advice = file.tidy_advice.as_ref().unwrap();
+    assert!(advice.failed);
+    assert!(advice.notes.is_empty());
+    assert!(fixes.own.is_empty() && fixes.others.is_empty());
+    let (level, msg) = logs.last().unwrap();
+    assert_eq!(*level, log::Level::Warn);
+    assert!(msg.starts_with("clang-tidy did not analyze demo/demo.cpp"));
+    assert!(msg.ends_with("LLVM ERROR: Cannot chdir into \"/gone/build\"!"));
+}
+
+/// Make a workspace with `demo.cpp` and a compilation database (`build/compile_commands.json`).
+fn workspace_with_database(database: &str) -> (tempfile::TempDir, ClangParams) {
+    let tmp_workspace = tempfile::TempDir::with_prefix("cpp-linter-unit-tests_").unwrap();
+    fs::write(
+        tmp_workspace.path().join("demo.cpp"),
+        "int main() { return 0; }\n",
+    )
+    .unwrap();
+    let build = tmp_workspace.path().join("build");
+    fs::create_dir(&build).unwrap();
+    fs::write(build.join("compile_commands.json"), database).unwrap();
+    let mut clang_params = make_clang_params(tmp_workspace.path(), Some(get_tidy_exe()));
+    clang_params.database = Some(build);
+    (tmp_workspace, clang_params)
+}
+
+/// A compilation database that was made in another folder (eg. on another machine).
+#[test]
+fn tidy_with_database_from_another_folder() {
+    let missing = env::temp_dir().join("cpp-linter-unit-tests-missing-build-dir");
+    assert!(!missing.exists());
+    let database = serde_json::json!([{
+        "directory": missing,
+        "command": "c++ -c demo.cpp",
+        "file": missing.join("demo.cpp"),
+    }])
+    .to_string();
+    let (_tmp_workspace, clang_params) = workspace_with_database(&database);
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    run_clang_tidy(&mut file, &clang_params).unwrap();
+    assert!(file.tidy_advice.as_ref().unwrap().failed);
+}
+
+/// A compilation database without any entries (eg. a header-only CMake project).
+#[test]
+fn tidy_with_empty_database() {
+    let (_tmp_workspace, clang_params) = workspace_with_database("[]");
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    run_clang_tidy(&mut file, &clang_params).unwrap();
+    assert!(file.tidy_advice.as_ref().unwrap().failed);
+}
+
+/// A compilation database that matches the checkout is used as usual.
+#[test]
+fn tidy_with_matching_database() {
+    let (tmp_workspace, mut clang_params) = workspace_with_database("[]");
+    let database = serde_json::json!([{
+        "directory": tmp_workspace.path(),
+        "command": "c++ -c demo.cpp",
+        "file": tmp_workspace.path().join("demo.cpp"),
+    }])
+    .to_string();
+    let build = clang_params.database.clone().unwrap();
+    fs::write(build.join("compile_commands.json"), database).unwrap();
+    clang_params.tidy_checks = "-*,modernize-use-trailing-return-type".to_string();
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    run_clang_tidy(&mut file, &clang_params).unwrap();
+    let advice = file.tidy_advice.as_ref().unwrap();
+    assert!(!advice.failed);
+    assert_eq!(advice.notes.len(), 1);
 }

@@ -249,6 +249,12 @@ impl FileObj {
                 "- **{file_name}**: clang-format failed to run, so the formatting was not checked (see the logs)"
             ));
         }
+        if self.tidy_advice.as_ref().is_some_and(|a| a.failed) {
+            review_comments.has_errors = true;
+            review_comments.not_posted.push(format!(
+                "- **{file_name}**: clang-tidy did not analyze this file, so it was not checked (see the logs)"
+            ));
+        }
         // An error on a changed line fails the review, with or without a patched file.
         if let Some(advice) = &self.tidy_advice
             && advice.notes.iter().any(|note| {
@@ -673,6 +679,7 @@ mod test {
                     ..note(4, vec![])
                 },
             ],
+            ..Default::default()
         });
 
         let mut review_comments = ReviewComments::default();
@@ -726,6 +733,7 @@ mod test {
                 severity: "error".to_string(),
                 ..note(3, vec![])
             }],
+            ..Default::default()
         });
         errored
             .make_suggestions_from_patch(
