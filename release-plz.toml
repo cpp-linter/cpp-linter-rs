@@ -24,7 +24,8 @@ release_commits = "^(feat|fix|perf)|^build: set version to "
 # release builds (binary-builds, python-packaging, node-js-packaging) on it.
 pr_draft = true
 git_tag_name = "{{ package }}/v{{ version }}"
-git_release_name = "{{ package }}/v{{ version }}"
+# The tag is `{package}/v{version}`; the release title reads `{package} v{version}`.
+git_release_name = "{{ package }} v{{ version }}"
 # Pre-release versions (e.g. 2.1.0-rc.1) become GitHub pre-releases.
 git_release_type = "auto"
 git_release_latest = false
