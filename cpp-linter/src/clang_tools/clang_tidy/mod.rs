@@ -588,6 +588,7 @@ pub(super) fn patch_content(
     replacements.dedup();
     let mut patched = Vec::with_capacity(content.len());
     let mut cursor = 0;
+    let mut last_qualifier: Option<(usize, &str)> = None;
     for replacement in replacements {
         if replacement.offset < cursor {
             logs.push((
@@ -599,12 +600,46 @@ pub(super) fn patch_content(
             ));
             continue;
         }
+        let qualifier = inserted_qualifier(replacement);
+        if let (Some(qualifier), Some((last_offset, last))) = (qualifier, last_qualifier)
+            && qualifier == last
+            && is_same_type(&content[last_offset..replacement.offset])
+        {
+            logs.push((
+                log::Level::Info,
+                format!(
+                    "Skipping a fix that adds `{qualifier}` again to the same type in {}: {replacement:?}",
+                    file.to_string_lossy(),
+                ),
+            ));
+            continue;
+        }
         patched.extend_from_slice(&content[cursor..replacement.offset]);
         patched.extend_from_slice(replacement.text.as_bytes());
         cursor = replacement.offset + replacement.length;
+        last_qualifier = qualifier.map(|qualifier| (cursor, qualifier));
     }
     patched.extend_from_slice(&content[cursor..]);
     patched
+}
+
+/// The `const` or `volatile` that a `replacement` only inserts (eg. `" const"`).
+fn inserted_qualifier(replacement: &Replacement) -> Option<&str> {
+    let text = replacement.text.trim();
+    (replacement.length == 0 && matches!(text, "const" | "volatile")).then_some(text)
+}
+
+/// Is the `text` between two inserted qualifiers only (part of) one type name?
+///
+/// Different checks can make the same type `const` in different places.
+/// For example, misc-const-correctness inserts `int const *p` and
+/// readability-non-const-parameter inserts `const int *p`; applying both makes
+/// `const int const *p`, which compilers reject (duplicate `const`).
+/// A `*` or `&` (or anything else) in between means the qualifiers apply to
+/// different things (eg. `const int *const p`), so both are kept.
+fn is_same_type(text: &[u8]) -> bool {
+    text.iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b' ' | b'\t'))
 }
 
 /// Write the `patched` content of a `file` to the cache.

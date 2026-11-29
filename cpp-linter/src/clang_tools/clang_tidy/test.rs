@@ -19,7 +19,7 @@ use crate::{
 use super::{
     CLANG_DIAGNOSTICS_URL, ClangCaptureError, CompilationUnit, ExportedFixes, FixPaths,
     NOTE_HEADER, OtherFileFix, Replacement, TidyAdvice, TidyNotification, apply_fixes,
-    run_clang_tidy, tally_tidy_advice, tidy_failure,
+    patch_content, run_clang_tidy, tally_tidy_advice, tidy_failure,
 };
 
 #[test]
@@ -1009,4 +1009,65 @@ fn tidy_with_matching_database() {
     let advice = file.tidy_advice.as_ref().unwrap();
     assert!(!advice.failed);
     assert_eq!(advice.notes.len(), 1);
+}
+
+fn insert(offset: usize, text: &str) -> Replacement {
+    Replacement {
+        offset,
+        length: 0,
+        text: text.to_string(),
+    }
+}
+
+/// Two checks can make the same type `const` in different places.
+#[test]
+fn qualifier_added_once() {
+    let content = b"int f(int *p, int *q);";
+    let mut logs = vec![];
+    // `const int const *p` (misc-const-correctness and readability-non-const-parameter)
+    let fixes = [insert(6, "const "), insert(9, " const")];
+    let patched = patch_content(content, &fixes, Path::new("f.cpp"), &mut logs);
+    assert_eq!(patched, b"int f(const int *p, int *q);");
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].0, log::Level::Info);
+    assert!(logs[0].1.contains("adds `const` again"), "{logs:?}");
+
+    // the same qualifier for different things is kept
+    let mut logs = vec![];
+    let fixes = [
+        // `const int *const p`: what the pointer points to, and the pointer
+        insert(6, "const "),
+        insert(11, "const "),
+        // another parameter
+        insert(14, "const "),
+        // `volatile` is not `const`
+        insert(17, " volatile"),
+    ];
+    let patched = patch_content(content, &fixes, Path::new("f.cpp"), &mut logs);
+    assert_eq!(
+        String::from_utf8(patched).unwrap(),
+        "int f(const int *const p, const int volatile *q);"
+    );
+    assert!(logs.is_empty(), "{logs:?}");
+}
+
+/// The fixes of misc-const-correctness and readability-non-const-parameter for the
+/// same parameter make it `const` only once.
+#[test]
+fn tidy_fixes_add_const_once() {
+    let tmp_workspace = tempfile::TempDir::with_prefix("cpp-linter-unit-tests_").unwrap();
+    fs::write(
+        tmp_workspace.path().join("demo.cpp"),
+        "int get(int *p) {\n  return *p;\n}\n",
+    )
+    .unwrap();
+    let mut clang_params = make_clang_params(tmp_workspace.path(), Some(get_tidy_exe()));
+    clang_params.tidy_checks =
+        "-*,misc-const-correctness,readability-non-const-parameter".to_string();
+    clang_params.gen_patch = true;
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    run_clang_tidy(&mut file, &clang_params).unwrap();
+    let patched = fs::read_to_string(file.patched_path.as_ref().unwrap()).unwrap();
+    assert_eq!(patched.matches("const").count(), 1, "{patched}");
 }
