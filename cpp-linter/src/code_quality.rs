@@ -225,7 +225,8 @@ impl CodeQualityReport {
                 .flat_map(|advice| &advice.notes)
                 .filter(|note| Path::new(&note.filename) == file.name.as_path())
                 .collect::<Vec<_>>();
-            if format_advice.is_none() && tidy_notes.is_empty() {
+            let tidy_failed = file.tidy_advice.as_ref().is_some_and(|a| a.failed);
+            if format_advice.is_none() && tidy_notes.is_empty() && !tidy_failed {
                 continue;
             }
             let path = relative_path(&file.name, repo_root, path_prefix);
@@ -260,6 +261,17 @@ impl CodeQualityReport {
                 }
             }
 
+            if tidy_failed {
+                builder.push(
+                    CLANG_TIDY,
+                    CLANG_TIDY,
+                    "clang-tidy did not analyze this file, so it was not checked. See the job's log for details.".to_string(),
+                    Severity::Major,
+                    &path,
+                    Lines { begin: 1, end: 1 },
+                    &SourceLines(vec![]),
+                );
+            }
             for note in tidy_notes {
                 // GitLab line numbers start at 1
                 let line = note.line.max(1);
@@ -382,6 +394,7 @@ mod test {
                     "clang-diagnostic-unused",
                 ),
             ],
+            ..Default::default()
         });
         let mut other = FileObj::new(PathBuf::from("./src/other.c"));
         other.format_advice = Some(FormatAdvice {
@@ -392,11 +405,12 @@ mod test {
         let mut tidy_only = FileObj::new(PathBuf::from("src/other.c"));
         tidy_only.tidy_advice = Some(TidyAdvice {
             notes: vec![note("src/other.c", 4, "warning", "readability-y")],
+            ..Default::default()
         });
         // a file without findings
         let mut clean = FileObj::new(PathBuf::from("src/clean.cpp"));
         clean.format_advice = Some(FormatAdvice::default());
-        clean.tidy_advice = Some(TidyAdvice { notes: vec![] });
+        clean.tidy_advice = Some(TidyAdvice::default());
         // a file that the clang tools did not analyze
         let skipped = FileObj::new(PathBuf::from("src/skipped.cpp"));
         vec![
@@ -531,6 +545,31 @@ mod test {
         fingerprints.sort_unstable();
         fingerprints.dedup();
         assert_eq!(fingerprints.len(), issues.len());
+    }
+
+    #[test]
+    fn tidy_failure_in_report() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let mut failed = FileObj::new(PathBuf::from("src/failed.cpp"));
+        failed.tidy_advice = Some(TidyAdvice {
+            failed: true,
+            ..Default::default()
+        });
+        let files = [Arc::new(Mutex::new(failed))];
+        let report = CodeQualityReport::new(&files, "llvm", tmp_dir.path(), Path::new("")).unwrap();
+        let json = to_json(&report);
+        let issues = json.as_array().unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0]["check_name"], "clang-tidy");
+        assert_eq!(issues[0]["severity"], "major");
+        assert_eq!(issues[0]["location"]["path"], "src/failed.cpp");
+        assert_eq!(issues[0]["location"]["lines"]["begin"], 1);
+        assert!(
+            issues[0]["description"]
+                .as_str()
+                .unwrap()
+                .starts_with("clang-tidy did not analyze this file")
+        );
     }
 
     #[test]

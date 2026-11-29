@@ -401,6 +401,7 @@ mod test {
                     "modernize-use-trailing-return-type",
                 ),
             ],
+            ..Default::default()
         });
         let mut other = FileObj::new(PathBuf::from("src/other.c"));
         other.tidy_advice = Some(TidyAdvice {
@@ -410,6 +411,7 @@ mod test {
                 "remark",
                 "clang-diagnostic-unused-variable",
             )],
+            ..Default::default()
         });
         // a file that clang-tidy did not analyze
         let skipped = FileObj::new(PathBuf::from("src/skipped.cpp"));

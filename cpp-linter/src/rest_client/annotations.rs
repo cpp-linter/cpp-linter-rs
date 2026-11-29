@@ -158,6 +158,20 @@ impl RestClient {
             // The tidy_advice vector is parallel to the files vector; meaning it serves as a file filterer.
             // lines are already filter as specified to clang-tidy CLI.
             if let Some(tidy_advice) = &file.tidy_advice {
+                if tidy_advice.failed {
+                    annotations.push(FileAnnotation {
+                        severity: AnnotationLevel::Warning,
+                        path: name.clone(),
+                        start_line: None,
+                        end_line: None,
+                        start_column: None,
+                        end_column: None,
+                        title: Some("clang-tidy".to_string()),
+                        message: format!(
+                            "clang-tidy did not analyze {name}, so it was not checked. See the logs for details."
+                        ),
+                    });
+                }
                 for note in &tidy_advice.notes {
                     if note.filename == name {
                         let annotation = FileAnnotation {

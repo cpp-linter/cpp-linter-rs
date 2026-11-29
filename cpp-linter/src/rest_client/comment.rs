@@ -92,6 +92,8 @@ pub(super) struct FileFindings {
     pub(super) format_lines: Vec<RangeInclusive<u32>>,
     /// The clang-tidy notes about this file.
     pub(super) tidy_notes: Vec<TidyNotification>,
+    /// clang-tidy did not analyze this file.
+    pub(super) tidy_failed: bool,
 }
 
 impl FileFindings {
@@ -129,7 +131,11 @@ impl Findings {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            if format_advice.is_none() && tidy_notes.is_empty() {
+            let tidy_failed = file
+                .tidy_advice
+                .as_ref()
+                .is_some_and(|advice| advice.failed);
+            if format_advice.is_none() && tidy_notes.is_empty() && !tidy_failed {
                 continue;
             }
             findings.push(FileFindings {
@@ -139,6 +145,7 @@ impl Findings {
                     .map(|advice| advice.replacements.clone())
                     .unwrap_or_default(),
                 tidy_notes,
+                tidy_failed,
             });
         }
         Ok(Self(findings))
@@ -162,6 +169,11 @@ impl Findings {
             .count() as u64
     }
 
+    /// Count the files that clang-tidy did not analyze.
+    fn tidy_failures(&self) -> u64 {
+        self.0.iter().filter(|file| file.tidy_failed).count() as u64
+    }
+
     /// Describe the clang-tidy notes in a few words: `1 error, 2 warnings, 1 fixable`.
     ///
     /// Also returns the status of the clang-tidy check.
@@ -182,14 +194,23 @@ impl Findings {
             .filter(|(count, _)| *count > 0)
             .map(|(count, noun)| plural(count, noun))
             .collect::<Vec<_>>();
-        if counts.is_empty() {
+        let mut parts = vec![];
+        if !counts.is_empty() {
+            let mut part = counts.join(", ");
+            if fixable > 0 {
+                part.push_str(&format!(", {fixable} fixable"));
+            }
+            parts.push(part);
+        }
+        let failed = self.tidy_failures();
+        if failed > 0 {
+            parts.push(format!("clang-tidy failed on {}", plural(failed, "file")));
+        }
+        if parts.is_empty() {
             return (Status::Passed, String::from("no findings"));
         }
-        let mut result = counts.join(", ");
-        if fixable > 0 {
-            result.push_str(&format!(", {fixable} fixable"));
-        }
-        let status = if errors > 0 {
+        let result = parts.join(", ");
+        let status = if errors > 0 || failed > 0 {
             Status::Failed
         } else {
             Status::Warned
@@ -280,6 +301,29 @@ impl Findings {
             }
         }
 
+        let failed = self.tidy_failures();
+        if failed > 0 {
+            let (these, were) = if failed == 1 {
+                ("this file", "it was")
+            } else {
+                ("these files", "they were")
+            };
+            let failed = plural(failed, "file");
+            comment.push_str(&if ctx.has_database {
+                format!(
+                    "\nclang-tidy did not analyze {failed}, so {were} not checked. The \
+                    compilation database may be out of date (made in another folder) or have no \
+                    entry for {these}: check that it was generated for this checkout. \
+                    See the logs for clang-tidy's error.\n"
+                )
+            } else {
+                format!(
+                    "\nclang-tidy did not analyze {failed}, so {were} not checked. \
+                    See the logs for clang-tidy's error.\n"
+                )
+            });
+        }
+
         let missing = self.missing_includes();
         if missing > 0 {
             let missing = plural(missing, "included file");
@@ -330,7 +374,7 @@ impl Findings {
 
     /// Append the clang-tidy notes to the `comment`: a table of them per file.
     fn push_tidy_section(&self, comment: &mut String, summary: &str, fits: impl Fn(usize) -> bool) {
-        let count = self.tidy_notes().count();
+        let count = self.tidy_notes().count() + self.tidy_failures() as usize;
         if count == 0 {
             return;
         }
@@ -344,6 +388,18 @@ impl Findings {
                 "\n**{}**\n\n| Line | Finding |\n|--:|:--|\n",
                 file.display_name()
             );
+            if file.tidy_failed {
+                let item = format!(
+                    "\n**{}**: clang-tidy did not analyze this file; see the logs\n",
+                    file.display_name()
+                );
+                if omitted == 0 && fits(comment.len() + section.len() + item.len() + CLOSER.len()) {
+                    section.push_str(&item);
+                } else {
+                    omitted += 1;
+                }
+                continue;
+            }
             let mut rows = String::new();
             for note in &file.tidy_notes {
                 let severity = match note.severity.as_str() {

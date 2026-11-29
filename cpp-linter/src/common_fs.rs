@@ -249,6 +249,12 @@ impl FileObj {
                 "- **{file_name}**: clang-format failed to run, so the formatting was not checked (see the logs)"
             ));
         }
+        if self.tidy_advice.as_ref().is_some_and(|a| a.failed) {
+            review_comments.has_errors = true;
+            review_comments.not_posted.push(format!(
+                "- **{file_name}**: clang-tidy did not analyze this file, so it was not checked (see the logs)"
+            ));
+        }
         // An error on a changed line fails the review, with or without a patched file.
         if let Some(advice) = &self.tidy_advice
             && advice.notes.iter().any(|note| {
@@ -673,6 +679,7 @@ mod test {
                     ..note(4, vec![])
                 },
             ],
+            ..Default::default()
         });
 
         let mut review_comments = ReviewComments::default();
@@ -726,6 +733,7 @@ mod test {
                 severity: "error".to_string(),
                 ..note(3, vec![])
             }],
+            ..Default::default()
         });
         errored
             .make_suggestions_from_patch(
@@ -808,6 +816,34 @@ mod test {
         assert!(review_comments.comments.is_empty());
         assert_eq!(review_comments.not_posted.len(), 1);
         assert!(review_comments.not_posted[0].starts_with("- **failed.cpp**: clang-format failed"));
+    }
+
+    /// A file that clang-tidy did not analyze has no findings, but a PR review must mention it
+    /// and must not pass.
+    #[test]
+    fn tidy_failure_is_not_posted_concern() {
+        let repo_root = TempDir::new().unwrap();
+        let mut file_obj = FileObj::new(PathBuf::from("failed.cpp"));
+        file_obj.tidy_advice = Some(super::TidyAdvice {
+            failed: true,
+            ..Default::default()
+        });
+        let mut review_comments = ReviewComments::default();
+        file_obj
+            .make_suggestions_from_patch(
+                &mut review_comments,
+                false,
+                repo_root.path(),
+                &ClangParams::default_patch_path(repo_root.path()),
+            )
+            .unwrap();
+        assert!(review_comments.comments.is_empty());
+        assert!(review_comments.has_errors);
+        assert_eq!(review_comments.not_posted.len(), 1);
+        assert!(
+            review_comments.not_posted[0]
+                .starts_with("- **failed.cpp**: clang-tidy did not analyze this file")
+        );
     }
 
     /// Two separate fixes in a file that is not UTF-8 are counted in the summary.

@@ -242,4 +242,13 @@ pub enum ClangTaskError {
         "clang-format failed on all {0} file(s) it ran on; check the `--style` value and the `.clang-format` file"
     )]
     FormatFailedOnAllFiles(usize),
+
+    /// Error when clang-tidy did not analyze any of the files it was run on.
+    ///
+    /// This usually means a compilation database that was made for another checkout
+    /// (or one without any entries).
+    #[error(
+        "clang-tidy did not analyze any of the {0} file(s) it ran on; check that the compilation database (`--database`) was generated for this checkout"
+    )]
+    TidyFailedOnAllFiles(usize),
 }
