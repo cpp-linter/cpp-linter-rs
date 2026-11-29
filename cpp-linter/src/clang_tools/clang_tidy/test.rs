@@ -1010,3 +1010,148 @@ fn tidy_with_matching_database() {
     assert!(!advice.failed);
     assert_eq!(advice.notes.len(), 1);
 }
+
+/// A diagnostic of `name` at `offset` that inserts each `(offset, text)` of `fixes`.
+fn insert_diag(name: &str, message: &str, offset: usize, fixes: &[(usize, &str)]) -> String {
+    let mut yml = format!(
+        "  - DiagnosticName: {name}\n    DiagnosticMessage:\n      \
+        Message: \"{message}\"\n      FilePath: 'demo.cpp'\n      \
+        FileOffset: {offset}\n      Replacements:\n"
+    );
+    for (offset, text) in fixes {
+        yml.push_str(&format!(
+            "        - FilePath: 'demo.cpp'\n          Offset: {offset}\n          \
+            Length: 0\n          ReplacementText: '{text}'\n"
+        ));
+    }
+    yml
+}
+
+/// misc-const-correctness and readability-non-const-parameter both make what a
+/// pointer parameter points to `const`, but only one of them is applied.
+#[test]
+fn pointee_made_const_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("demo.cpp");
+    let content = b"int get(int *p);\nint get(int *p) {\n  return *p;\n}\n";
+    // as exported by clang-tidy 23 (for `p` on line 2)
+    let pointee = insert_diag(
+        "misc-const-correctness",
+        "pointee of variable 'p' of type 'int *' can be declared 'const'",
+        25,
+        &[(12, " const"), (29, " const")],
+    );
+    let parameter = insert_diag(
+        "readability-non-const-parameter",
+        "pointer parameter 'p' can be pointer to const",
+        30,
+        &[(8, "const "), (25, "const ")],
+    );
+    // the pointer itself can be `const` too (option WarnPointersAsValues)
+    let pointer = insert_diag(
+        "misc-const-correctness",
+        "variable 'p' of type 'int *' can be declared 'const'",
+        25,
+        &[(30, "const ")],
+    );
+    let build_dir = tmp.path().to_string_lossy();
+    let apply = |diagnostics: &[&String]| {
+        let yml = format!(
+            "---\nMainSourceFile: 'demo.cpp'\nDiagnostics:\n{}...\n",
+            diagnostics
+                .iter()
+                .map(|diag| format!("{diag}    BuildDirectory: '{build_dir}'\n"))
+                .collect::<String>()
+        );
+        let fixes: ExportedFixes = serde_saphyr::from_str(&yml).unwrap();
+        let mut notes =
+            ["misc-const-correctness", "readability-non-const-parameter"].map(|diagnostic| {
+                TidyNotification {
+                    line: 2,
+                    diagnostic: diagnostic.to_string(),
+                    ..dummy_note("demo.cpp", vec![])
+                }
+            });
+        let mut logs = vec![];
+        let mut paths = FixPaths::new(&target, tmp.path());
+        let (patched, _) = apply_fixes(&fixes, &mut paths, content, &mut notes, &mut logs);
+        (String::from_utf8(patched).unwrap(), logs, notes)
+    };
+
+    let (patched, logs, notes) = apply(&[&pointee, &parameter]);
+    // the skipped diagnostic is still fixed on its line, by the other fix
+    assert_eq!(notes[0].fixed_lines, vec![2]);
+    assert_eq!(notes[1].fixed_lines, vec![1, 2]);
+    assert_eq!(
+        patched,
+        "int get(const int *p);\nint get(const int *p) {\n  return *p;\n}\n"
+    );
+    assert_eq!(logs.len(), 1, "{logs:#?}");
+
+    let (patched, logs, _) = apply(&[&pointee, &parameter, &pointer]);
+    assert_eq!(
+        patched,
+        "int get(const int *p);\nint get(const int *const p) {\n  return *p;\n}\n"
+    );
+    assert_eq!(logs.len(), 1, "{logs:#?}");
+    assert_eq!(logs[0].0, log::Level::Info);
+    assert!(
+        logs[0]
+            .1
+            .contains("readability-non-const-parameter also makes"),
+        "{logs:#?}"
+    );
+
+    // without readability-non-const-parameter, misc-const-correctness is applied
+    // (clang-tidy inserts its `const` right before the `*`)
+    let (patched, logs, _) = apply(&[&pointee]);
+    assert_eq!(
+        patched,
+        "int get(int  const*p);\nint get(int  const*p) {\n  return *p;\n}\n"
+    );
+    assert!(logs.is_empty(), "{logs:#?}");
+
+    // readability-non-const-parameter about another parameter does not matter
+    let other = insert_diag(
+        "readability-non-const-parameter",
+        "pointer parameter 'q' can be pointer to const",
+        30,
+        &[(8, "const ")],
+    );
+    let (patched, logs, _) = apply(&[&pointee, &other]);
+    assert_eq!(
+        patched,
+        "int get(const int  const*p);\nint get(int  const*p) {\n  return *p;\n}\n"
+    );
+    assert!(logs.is_empty(), "{logs:#?}");
+}
+
+/// The fixes of misc-const-correctness and readability-non-const-parameter for the
+/// same parameter make it `const` only once, even if the pointer is a macro.
+#[test]
+fn tidy_fixes_add_const_once() {
+    let tmp_workspace = tempfile::TempDir::with_prefix("cpp-linter-unit-tests_").unwrap();
+    let source = "int get(int *p);\nint get(int *p) {\n  return *p;\n}\n\
+        #define PTR *\nint deref(int PTR q) { return *q; }\n";
+    fs::write(tmp_workspace.path().join("demo.cpp"), source).unwrap();
+    let mut clang_params = make_clang_params(tmp_workspace.path(), Some(get_tidy_exe()));
+    clang_params.tidy_checks =
+        "-*,misc-const-correctness,readability-non-const-parameter".to_string();
+    clang_params.gen_patch = true;
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    run_clang_tidy(&mut file, &clang_params).unwrap();
+    let patched = fs::read_to_string(file.patched_path.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        patched,
+        source
+            .replace("(int *p)", "(const int *p)")
+            .replace("(int PTR q)", "(const int PTR q)")
+    );
+    // the skipped diagnostic is still fixed (by the other fix), eg. for the PR review
+    let notes = &file.tidy_advice.as_ref().unwrap().notes;
+    assert!(
+        notes.iter().all(|note| !note.fixed_lines.is_empty()),
+        "{notes:#?}"
+    );
+}

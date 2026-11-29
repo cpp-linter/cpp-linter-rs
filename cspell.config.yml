@@ -93,6 +93,7 @@ words:
   - peekable
   - pipx
   - pkgs
+  - pointee
   - posargs
   - positionals
   - posix

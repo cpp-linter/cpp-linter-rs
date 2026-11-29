@@ -380,6 +380,8 @@ struct ExportedDiagnostic {
 #[serde(rename_all = "PascalCase")]
 struct ExportedMessage {
     #[serde(default)]
+    message: String,
+    #[serde(default)]
     file_path: String,
     #[serde(default)]
     file_offset: usize,
@@ -474,6 +476,28 @@ fn apply_fixes<'a>(
 ) -> (Vec<u8>, TidyFixes) {
     let mut tidy_fixes = TidyFixes::default();
     for diag in &fixes.diagnostics {
+        if is_redundant_pointee_fix(diag, &fixes.diagnostics) {
+            logs.push((
+                log::Level::Info,
+                format!(
+                    "Skipping the fix of {} that readability-non-const-parameter also makes: {}",
+                    diag.diagnostic_name, diag.diagnostic_message.message,
+                ),
+            ));
+            // readability-non-const-parameter inserts its `const` where this diagnostic points,
+            // so this diagnostic is fixed (on that line) too.
+            let own_line = paths
+                .other_file(&diag.build_directory, &diag.diagnostic_message.file_path)
+                .is_none()
+                .then(|| offset_to_line(content, diag.diagnostic_message.file_offset));
+            if let Some(line) = own_line
+                && let Some(note) = find_note(diag, paths, content, notes)
+                && !note.fixed_lines.contains(&line)
+            {
+                note.fixed_lines.push(line);
+            }
+            continue;
+        }
         let first_other = tidy_fixes.others.len();
         let fixed_lines = collect_diagnostic_fixes(diag, paths, content, &mut tidy_fixes, logs);
         let other_fixes = &mut tidy_fixes.others[first_other..];
@@ -498,6 +522,35 @@ fn apply_fixes<'a>(
     }
     let patched = patch_content(content, &tidy_fixes.own, paths.target, logs);
     (patched, tidy_fixes)
+}
+
+/// Is `diag` a misc-const-correctness fix that a readability-non-const-parameter fix
+/// (in `all`) also makes?
+///
+/// For a pointer parameter that is only read, both checks make what it points to
+/// `const`: misc-const-correctness as `int const *p` and readability-non-const-parameter
+/// as `const int *p`. Applying both makes `const int const *p`, which GCC rejects
+/// (duplicate `const`). The fix of readability-non-const-parameter is kept,
+/// because it also fixes every other declaration of the function, and it does not
+/// change a macro that the parameter's type uses (eg. `int PTR p`).
+///
+/// Both diagnostics are about the same parameter if readability-non-const-parameter
+/// inserts `const` where the misc-const-correctness diagnostic points
+/// (the start of that parameter's declaration).
+fn is_redundant_pointee_fix(diag: &ExportedDiagnostic, all: &[ExportedDiagnostic]) -> bool {
+    let msg = &diag.diagnostic_message;
+    diag.diagnostic_name == "misc-const-correctness"
+        && msg.message.starts_with("pointee of variable ")
+        && !msg.replacements.is_empty()
+        && all.iter().any(|other| {
+            other.diagnostic_name == "readability-non-const-parameter"
+                && other.diagnostic_message.replacements.iter().any(|fix| {
+                    fix.file_path == msg.file_path
+                        && fix.offset == msg.file_offset
+                        && fix.length == 0
+                        && fix.replacement_text.trim() == "const"
+                })
+        })
 }
 
 /// Sort the replacements of one `diag` into [`TidyFixes::own`] or [`TidyFixes::others`].
