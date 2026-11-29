@@ -1016,13 +1016,8 @@ fn insert_diag(name: &str, message: &str, offset: usize, fixes: &[(usize, &str)]
     let mut yml = format!(
         "  - DiagnosticName: {name}\n    DiagnosticMessage:\n      \
         Message: \"{message}\"\n      FilePath: 'demo.cpp'\n      \
-        FileOffset: {offset}\n      Replacements:"
+        FileOffset: {offset}\n      Replacements:\n"
     );
-    if fixes.is_empty() {
-        yml.push_str(" []\n");
-    } else {
-        yml.push('\n');
-    }
     for (offset, text) in fixes {
         yml.push_str(&format!(
             "        - FilePath: 'demo.cpp'\n          Offset: {offset}\n          \
@@ -1069,13 +1064,31 @@ fn pointee_made_const_once() {
                 .collect::<String>()
         );
         let fixes: ExportedFixes = serde_saphyr::from_str(&yml).unwrap();
+        let mut notes =
+            ["misc-const-correctness", "readability-non-const-parameter"].map(|diagnostic| {
+                TidyNotification {
+                    line: 2,
+                    diagnostic: diagnostic.to_string(),
+                    ..dummy_note("demo.cpp", vec![])
+                }
+            });
         let mut logs = vec![];
         let mut paths = FixPaths::new(&target, tmp.path());
-        let (patched, _) = apply_fixes(&fixes, &mut paths, content, &mut [], &mut logs);
-        (String::from_utf8(patched).unwrap(), logs)
+        let (patched, _) = apply_fixes(&fixes, &mut paths, content, &mut notes, &mut logs);
+        (String::from_utf8(patched).unwrap(), logs, notes)
     };
 
-    let (patched, logs) = apply(&[&pointee, &parameter, &pointer]);
+    let (patched, logs, notes) = apply(&[&pointee, &parameter]);
+    // the skipped diagnostic is still fixed on its line, by the other fix
+    assert_eq!(notes[0].fixed_lines, vec![2]);
+    assert_eq!(notes[1].fixed_lines, vec![1, 2]);
+    assert_eq!(
+        patched,
+        "int get(const int *p);\nint get(const int *p) {\n  return *p;\n}\n"
+    );
+    assert_eq!(logs.len(), 1, "{logs:#?}");
+
+    let (patched, logs, _) = apply(&[&pointee, &parameter, &pointer]);
     assert_eq!(
         patched,
         "int get(const int *p);\nint get(const int *const p) {\n  return *p;\n}\n"
@@ -1091,7 +1104,7 @@ fn pointee_made_const_once() {
 
     // without readability-non-const-parameter, misc-const-correctness is applied
     // (clang-tidy inserts its `const` right before the `*`)
-    let (patched, logs) = apply(&[&pointee]);
+    let (patched, logs, _) = apply(&[&pointee]);
     assert_eq!(
         patched,
         "int get(int  const*p);\nint get(int  const*p) {\n  return *p;\n}\n"
@@ -1105,7 +1118,7 @@ fn pointee_made_const_once() {
         30,
         &[(8, "const ")],
     );
-    let (patched, logs) = apply(&[&pointee, &other]);
+    let (patched, logs, _) = apply(&[&pointee, &other]);
     assert_eq!(
         patched,
         "int get(const int  const*p);\nint get(int  const*p) {\n  return *p;\n}\n"
