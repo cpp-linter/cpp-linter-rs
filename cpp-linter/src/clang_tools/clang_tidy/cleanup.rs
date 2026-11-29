@@ -55,21 +55,13 @@ pub(super) fn cleanup(patched: Vec<u8>, edits: &[Range<usize>]) -> Vec<u8> {
         return patched;
     }
     let tokens = tokenize(&patched);
-    let ctor_colon = tokens
-        .iter()
-        .enumerate()
-        .map(|(i, _)| is_ctor_colon(&tokens, &patched, i))
-        .collect::<Vec<_>>();
-    let ctor_comma = tokens
-        .iter()
-        .enumerate()
-        .map(|(i, t)| t.kind == Kind::Comma && is_in_ctor_initializers(&tokens, &ctor_colon, i))
-        .collect::<Vec<_>>();
     let mut deleted = vec![false; tokens.len()];
-    let all_tokens = &tokens;
+    let (all_tokens, content) = (&tokens, patched.as_slice());
     let is = |kind: Kind| move |i: usize| all_tokens[i].kind == kind;
-    let colon = |i: usize| ctor_colon[i];
-    let ctor_comma_at = |i: usize| ctor_comma[i];
+    let colon = |i: usize| is_ctor_colon(all_tokens, content, i);
+    let ctor_comma_at = |i: usize| {
+        all_tokens[i].kind == Kind::Comma && is_in_ctor_initializers(all_tokens, content, i)
+    };
 
     // the same rules, in the same order, as clang-format's `Cleaner`
     cleanup_pair(
@@ -135,6 +127,8 @@ pub(super) fn cleanup(patched: Vec<u8>, edits: &[Range<usize>]) -> Vec<u8> {
 /// Delete one token of each pair of adjacent (not deleted) tokens that match
 /// `left` and `right`, if an applied fix touches the space between them.
 ///
+/// `left` is checked last, so it can be a slower check.
+///
 /// If `delete_left` is false, the right token is deleted and the left token is
 /// paired with the next token.
 fn cleanup_pair(
@@ -150,7 +144,7 @@ fn cleanup_pair(
         return;
     };
     while let Some(r) = next(deleted, l) {
-        if left(l) && right(r) && touches_fix(edits, tokens[l].span.end, tokens[r].span.start) {
+        if right(r) && touches_fix(edits, tokens[l].span.end, tokens[r].span.start) && left(l) {
             if delete_left {
                 deleted[l] = true;
             } else {
@@ -163,62 +157,82 @@ fn cleanup_pair(
 }
 
 /// Does an applied fix touch the space between `start` and `end`?
+///
+/// The `edits` do not overlap and are sorted by their position.
 fn touches_fix(edits: &[Range<usize>], start: usize, end: usize) -> bool {
-    edits.iter().any(|e| e.end >= start && e.start <= end)
+    let first = edits.partition_point(|e| e.end < start);
+    edits.get(first).is_some_and(|e| e.start <= end)
 }
 
-/// Is the token at `index` the `:` that starts a constructor's initializer list?
-///
-/// That is, a `:` after the `)` (or `noexcept`) that closes a function's parameters.
-fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
-    if tokens[index].kind != Kind::Colon || index == 0 {
-        return false;
-    }
-    let mut prev = index - 1;
-    if tokens[prev].kind == Kind::Word && &content[tokens[prev].span.clone()] == b"noexcept" {
-        let Some(p) = prev.checked_sub(1) else {
-            return false;
-        };
-        prev = p;
-    }
-    if tokens[prev].kind != Kind::RParen {
-        return false;
-    }
-    // find the matching `(` and look at what precedes it
+/// Find the `(` that matches the `)` at `index`.
+fn matching_open_paren(tokens: &[Token], index: usize) -> Option<usize> {
     let mut depth = 0usize;
-    for i in (0..=prev).rev() {
+    for i in (0..=index).rev() {
         match tokens[i].kind {
             Kind::RParen => depth += 1,
             Kind::LParen => {
                 depth -= 1;
                 if depth == 0 {
-                    return i.checked_sub(1).is_some_and(|name| {
-                        tokens[name].kind == Kind::Word
-                            && !matches!(
-                                &content[tokens[name].span.clone()],
-                                b"case"
-                                    | b"if"
-                                    | b"while"
-                                    | b"for"
-                                    | b"switch"
-                                    | b"return"
-                                    | b"sizeof"
-                                    | b"alignof"
-                                    | b"decltype"
-                                    | b"noexcept"
-                            )
-                    });
+                    return Some(i);
                 }
             }
-            Kind::Semi | Kind::LBrace | Kind::RBrace => return false,
+            Kind::Semi | Kind::LBrace | Kind::RBrace => return None,
             _ => {}
         }
     }
-    false
+    None
+}
+
+/// Is the token at `index` the `:` that starts a constructor's initializer list?
+///
+/// That is, a `:` after the `)` that closes a function's parameters,
+/// or after a `noexcept` (or `noexcept(...)`) that follows them.
+fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
+    if tokens[index].kind != Kind::Colon || index == 0 {
+        return false;
+    }
+    let is_word = |i: usize, word: &[u8]| {
+        tokens[i].kind == Kind::Word && &content[tokens[i].span.clone()] == word
+    };
+    let mut prev = index - 1;
+    if is_word(prev, b"noexcept") {
+        let Some(p) = prev.checked_sub(1) else {
+            return false;
+        };
+        prev = p;
+    } else if tokens[prev].kind == Kind::RParen
+        && let Some(open) = matching_open_paren(tokens, prev)
+        && open >= 2
+        && is_word(open - 1, b"noexcept")
+    {
+        prev = open - 2;
+    }
+    if tokens[prev].kind != Kind::RParen {
+        return false;
+    }
+    // look at what precedes the matching `(`
+    matching_open_paren(tokens, prev)
+        .and_then(|open| open.checked_sub(1))
+        .is_some_and(|name| {
+            tokens[name].kind == Kind::Word
+                && !matches!(
+                    &content[tokens[name].span.clone()],
+                    b"case"
+                        | b"if"
+                        | b"while"
+                        | b"for"
+                        | b"switch"
+                        | b"return"
+                        | b"sizeof"
+                        | b"alignof"
+                        | b"decltype"
+                        | b"noexcept"
+                )
+        })
 }
 
 /// Is the `,` at `index` a separator in a constructor's initializer list?
-fn is_in_ctor_initializers(tokens: &[Token], ctor_colon: &[bool], index: usize) -> bool {
+fn is_in_ctor_initializers(tokens: &[Token], content: &[u8], index: usize) -> bool {
     let mut depth = 0usize;
     for i in (0..index).rev() {
         match tokens[i].kind {
@@ -230,7 +244,7 @@ fn is_in_ctor_initializers(tokens: &[Token], ctor_colon: &[bool], index: usize) 
                 depth -= 1;
             }
             Kind::Semi if depth == 0 => return false,
-            Kind::Colon if depth == 0 => return ctor_colon[i],
+            Kind::Colon if depth == 0 => return is_ctor_colon(tokens, content, i),
             _ => {}
         }
     }
@@ -415,6 +429,14 @@ mod test {
         assert_eq!(clean("T() : a{0}, [b{1}], c{2} {}"), "T() : a{0},  c{2} {}");
         assert_eq!(clean("T() noexcept : [a(0)] {}"), "T() noexcept   {}");
         assert_eq!(
+            clean("T() noexcept(true) : [s()] {}"),
+            "T() noexcept(true)   {}"
+        );
+        assert_eq!(
+            clean("T() noexcept(sizeof(int) > 2) : a(0), [s()] {}"),
+            "T() noexcept(sizeof(int) > 2) : a(0)  {}"
+        );
+        assert_eq!(
             clean("T(const T&) : [x(1)]= default;"),
             "T(const T&)  = default;"
         );
@@ -422,6 +444,15 @@ mod test {
             clean("T(int v)\n    : [a(v)],\n      b(v) {}\n"),
             "T(int v)\n    : \n      b(v) {}\n"
         );
+    }
+
+    /// A large initializer is not scanned again for every comma.
+    #[test]
+    fn large_initializer() {
+        let values = vec!["0"; 200_000].join(", ");
+        let source = format!("int a = {{{values}, [1]}};\nT() : [b(1)], c{{2}} {{}}\n");
+        let expected = format!("int a = {{{values}, }};\nT() :  c{{2}} {{}}\n");
+        assert_eq!(clean(&source), expected);
     }
 
     #[test]

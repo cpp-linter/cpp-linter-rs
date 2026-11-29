@@ -367,6 +367,8 @@ fn tidy_comment_with_skipped_fixes() {
     {
         let mut file = files[0].lock().unwrap();
         let note = &mut file.tidy_advice.as_mut().unwrap().notes[0];
+        // a fix that is not applied fixes no line
+        note.fixed_lines.clear();
         note.skipped_fixes.push(SkippedFix {
             file: "tests/demo/demo.hpp".to_string(),
             reason: "that file is not one of the analyzed files".to_string(),
@@ -385,11 +387,15 @@ fn tidy_comment_with_skipped_fixes() {
     .unwrap();
     assert!(
         comment.contains(
-            " (fixable)<br>clang-diagnostic-error<br><img alt=\"⚠\" width=\"20\" align=\"absmiddle\" \
+            "<br>clang-diagnostic-error<br><img alt=\"⚠\" width=\"20\" align=\"absmiddle\" \
             src=\"https://cpp-linter.github.io/m/w.png\"> \
             This fix was not applied \
             because it also changes `tests/demo/demo.hpp`, and that file is not one of the analyzed files. |\n"
         ),
+        "{comment}"
+    );
+    assert!(
+        !comment.contains("(fixable)<br>clang-diagnostic-error"),
         "{comment}"
     );
     assert!(

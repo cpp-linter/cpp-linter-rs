@@ -19,7 +19,7 @@ use crate::{
 use super::{
     CLANG_DIAGNOSTICS_URL, ClangCaptureError, CompilationUnit, ExportedFixes, FixPaths,
     NOTE_HEADER, OtherFileFix, Replacement, TidyAdvice, TidyNotification, apply_fixes,
-    run_clang_tidy, tally_tidy_advice, tidy_failure,
+    other_files::FixedLine, run_clang_tidy, tally_tidy_advice, tidy_failure,
 };
 
 #[test]
@@ -677,11 +677,27 @@ Diagnostics:
           Offset:          8
           Length:          1
           ReplacementText: 'overlap'
-        # out-of-bounds fix is ignored
+    Level:           Warning
+    BuildDirectory:  '{build_dir}'
+  # a fix with an out-of-bounds part is ignored, with its part for another file
+  - DiagnosticName:  modernize-use-auto
+    DiagnosticMessage:
+      Message:         'another rationale'
+      FilePath:        '{target}'
+      FileOffset:      0
+      Replacements:
+        - FilePath:        '{target}'
+          Offset:          0
+          Length:          4
+          ReplacementText: 'nope'
         - FilePath:        '{target}'
           Offset:          100
           Length:          1
           ReplacementText: 'oob'
+        - FilePath:        'fix.h'
+          Offset:          4
+          Length:          1
+          ReplacementText: 'nope'
     Level:           Warning
     BuildDirectory:  '{build_dir}'
 ...
@@ -698,7 +714,7 @@ fn apply_exported_fixes() {
     let target = tmp.path().join("demo.cpp");
     let content = b"line\n  int y;\n";
     let fixes: ExportedFixes = serde_saphyr::from_str(&dummy_fixes(&target)).unwrap();
-    assert_eq!(fixes.diagnostics.len(), 1);
+    assert_eq!(fixes.diagnostics.len(), 2);
     let mut notes = vec![dummy_note("demo.cpp", vec![])];
     notes[0].line = 2;
     let mut logs = vec![];
@@ -710,6 +726,14 @@ fn apply_exported_fixes() {
     assert_eq!(messages.len(), 2, "{messages:#?}");
     assert!(messages[0].contains("out of bounds"));
     assert!(messages[1].contains("overlaps"));
+    // the fix with an out-of-bounds part is not applied at all
+    assert!(tidy_fixes.own.iter().all(|(id, _)| *id == 0));
+    assert_eq!(
+        tidy_fixes.fixed,
+        vec![FixedLine::new(0, &notes[0], 2)],
+        "{:#?}",
+        tidy_fixes.fixed
+    );
     // the fix for another file is not applied, but returned
     assert_eq!(
         tidy_fixes.others,

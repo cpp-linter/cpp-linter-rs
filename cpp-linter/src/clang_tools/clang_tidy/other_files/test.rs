@@ -11,7 +11,8 @@ use clang_tools_manager::RequestedVersion;
 use git_bot_feedback::FileFilter;
 
 use super::{
-    OtherFileFix, Pending, Replacement, TidyFixes, apply_other_file_fixes, merge_fixes, merge_note,
+    FixedLine, OtherFileFix, Pending, Replacement, TidyFixes, apply_other_file_fixes, merge_fixes,
+    merge_note,
 };
 use crate::{
     clang_tools::{
@@ -92,6 +93,7 @@ fn header_notes(file: &Arc<Mutex<FileObj>>) -> Vec<TidyNotification> {
 
 fn header_fixes(workspace: &Path) -> TidyFixes {
     TidyFixes {
+        fixed: vec![],
         own: vec![],
         others: vec![header_fix(workspace)],
     }
@@ -230,6 +232,7 @@ fn not_analyzed() {
     let mut again = header_fix(tmp.path());
     again.id = 1;
     let fixes = TidyFixes {
+        fixed: vec![],
         own: vec![],
         // the same fix of two diagnostics, and a fix whose diagnostic has no note
         others: vec![header_fix(tmp.path()), again, without_note],
@@ -337,6 +340,7 @@ fn out_of_bounds() {
     fix.replacement.offset = HEADER.len();
     fix.replacement.length = 1;
     let fixes = TidyFixes {
+        fixed: vec![],
         own: vec![],
         others: vec![fix],
     };
@@ -372,6 +376,7 @@ fn merge_with_own_fixes() {
         FileObj::new(PathBuf::from("other.cpp")),
     ]);
     let own = TidyFixes {
+        fixed: vec![],
         own: vec![(
             0,
             Replacement {
@@ -452,6 +457,7 @@ fn remove_changed_line() {
         text: String::new(),
     };
     let fixes = TidyFixes {
+        fixed: vec![],
         own: vec![],
         others: vec![fix],
     };
@@ -520,6 +526,7 @@ fn analyzed_file_missing() {
     fs::remove_file(tmp.path().join("fix.h")).unwrap();
     fs::create_dir(tmp.path().join("fix.h")).unwrap();
     let fixes = TidyFixes {
+        fixed: vec![],
         own: vec![],
         others: vec![fix],
     };
@@ -579,6 +586,7 @@ fn overlapping_fixes() {
         FileObj::new(PathBuf::from("other.cpp")),
     ]);
     let fixes_of = |text: &str| TidyFixes {
+        fixed: vec![],
         own: vec![],
         others: vec![replace_int(tmp.path(), text)],
     };
@@ -617,6 +625,7 @@ fn overlaps_own_fix() {
         FileObj::new(PathBuf::from("fix.h")),
     ]);
     let own = TidyFixes {
+        fixed: vec![],
         own: vec![(0, replace_int(tmp.path(), "long").replacement)],
         others: vec![],
     };
@@ -624,6 +633,7 @@ fn overlaps_own_fix() {
     // insert inside the replaced `int`
     fix.replacement.offset += 1;
     let others = TidyFixes {
+        fixed: vec![],
         own: vec![],
         others: vec![fix],
     };
@@ -657,14 +667,26 @@ fn whole_fix_or_nothing() {
     other_note.line = 3;
     other_note.diagnostic = "modernize-use-auto".to_string();
     other_note.fixed_lines = vec![3];
+    // a diagnostic whose fix is made by the fix for the header (on line 2),
+    // and by the other fix (on line 3)
+    let mut borrowed = source_note();
+    borrowed.diagnostic = "misc-const-correctness".to_string();
+    borrowed.fixed_lines = vec![2, 3];
+    let fixed = vec![
+        FixedLine::new(0, &note, 2),
+        FixedLine::new(1, &other_note, 3),
+        FixedLine::new(0, &borrowed, 2),
+        FixedLine::new(1, &borrowed, 3),
+    ];
     source.tidy_advice = Some(TidyAdvice {
-        notes: vec![note, other_note],
+        notes: vec![note, other_note, borrowed],
         ..Default::default()
     });
     // the header is not analyzed
     let files = as_files(vec![source]);
     let offset = SOURCE.find("int *p").unwrap();
     let fixes = TidyFixes {
+        fixed,
         own: vec![
             // the other half of the fix for the header
             (
@@ -700,6 +722,59 @@ fn whole_fix_or_nothing() {
     assert_eq!(notes[0].skipped_fixes.len(), 1);
     assert_eq!(notes[1].fixed_lines, vec![3]);
     assert!(notes[1].skipped_fixes.is_empty());
+    assert_eq!(notes[2].fixed_lines, vec![3]);
+}
+
+/// A file's own fix that is not applied (because it is part of a fix that also changes
+/// a file that is not analyzed) does not keep another file's fix for that file.
+#[test]
+fn dropped_own_fix_does_not_block() {
+    let tmp = workspace();
+    let clang_params = ClangParams {
+        repo_root: tmp.path().to_path_buf(),
+        gen_patch: true,
+        ..Default::default()
+    };
+    let files = as_files(vec![
+        FileObj::new(PathBuf::from("fix.cpp")),
+        FileObj::new(PathBuf::from("fix.h")),
+    ]);
+    // the header's own fix replaces `int`, and also changes a file that is not analyzed
+    let mut elsewhere = replace_int(tmp.path(), "long");
+    elsewhere.path = tmp.path().join("other.h");
+    let header = TidyFixes {
+        own: vec![(0, replace_int(tmp.path(), "long").replacement)],
+        others: vec![elsewhere],
+        ..Default::default()
+    };
+    // the source's fix for the header inserts inside the replaced `int`
+    let mut fix = header_fix(tmp.path());
+    fix.replacement.offset += 1;
+    fix.replacement.text = "/**/".to_string();
+    let source = TidyFixes {
+        others: vec![fix],
+        ..Default::default()
+    };
+    let mut logs = vec![vec![], vec![]];
+    apply_other_file_fixes(
+        &files,
+        &[(0, source), (1, header)],
+        &clang_params,
+        &mut logs,
+    )
+    .unwrap();
+    assert_eq!(
+        patched(&files[1]).unwrap(),
+        "#pragma once\nvoid set(i/**/nt *p);\n"
+    );
+    assert!(
+        messages(&logs[0])[0].starts_with("Applying the fix"),
+        "{logs:#?}"
+    );
+    assert!(
+        messages(&logs[1])[0].starts_with("Not applying the fix"),
+        "{logs:#?}"
+    );
 }
 
 /// A fix that two analyzed files suggest (eg. for a header both include) is applied once,

@@ -26,7 +26,7 @@ use crate::{
 
 mod cleanup;
 pub mod other_files;
-use other_files::{OtherFileFix, Replacement, TidyFixes};
+use other_files::{FixedLine, OtherFileFix, Replacement, TidyFixes};
 
 /// Used to deserialize a json compilation database's translation unit.
 ///
@@ -469,7 +469,7 @@ fn offset_to_line(content: &[u8], offset: usize) -> u32 {
 /// after all files are analyzed; see [`other_files::apply_other_file_fixes()`].
 ///
 /// Each diagnostic's `fixed_lines` (in the original `content`) are recorded in the
-/// matching `notes`.
+/// matching `notes`, and in [`TidyFixes::fixed`] (in case the fix is not applied after all).
 fn apply_fixes<'a>(
     fixes: &'a ExportedFixes,
     paths: &mut FixPaths<'a>,
@@ -479,7 +479,7 @@ fn apply_fixes<'a>(
 ) -> (Vec<u8>, TidyFixes) {
     let mut tidy_fixes = TidyFixes::default();
     for (id, diag) in fixes.diagnostics.iter().enumerate() {
-        if is_redundant_pointee_fix(diag, &fixes.diagnostics) {
+        if let Some(supplier) = pointee_fix_supplier(diag, &fixes.diagnostics) {
             logs.push((
                 log::Level::Info,
                 format!(
@@ -495,14 +495,21 @@ fn apply_fixes<'a>(
                 .then(|| offset_to_line(content, diag.diagnostic_message.file_offset));
             if let Some(line) = own_line
                 && let Some(note) = find_note(diag, paths, content, notes)
-                && !note.fixed_lines.contains(&line)
             {
-                note.fixed_lines.push(line);
+                if !note.fixed_lines.contains(&line) {
+                    note.fixed_lines.push(line);
+                }
+                // only if the other fix is applied
+                tidy_fixes.fixed.push(FixedLine::new(supplier, note, line));
             }
             continue;
         }
         let first_other = tidy_fixes.others.len();
-        let fixed_lines = collect_diagnostic_fixes(id, diag, paths, content, &mut tidy_fixes, logs);
+        let Some(fixed_lines) =
+            collect_diagnostic_fixes(id, diag, paths, content, &mut tidy_fixes, logs)
+        else {
+            continue;
+        };
         let other_fixes = &mut tidy_fixes.others[first_other..];
         if fixed_lines.is_empty() && other_fixes.is_empty() {
             continue;
@@ -514,6 +521,7 @@ fn apply_fixes<'a>(
             if !note.fixed_lines.contains(&line) {
                 note.fixed_lines.push(line);
             }
+            tidy_fixes.fixed.push(FixedLine::new(id, note, line));
         }
         for fix in other_fixes {
             // the fixed lines in the other file are recorded once the fix is applied
@@ -535,6 +543,9 @@ fn apply_fixes<'a>(
 /// Is `diag` a misc-const-correctness fix that a readability-non-const-parameter fix
 /// (in `all`) also makes?
 ///
+/// Returns the index (in `all`) of the readability-non-const-parameter diagnostic
+/// that makes the same fix.
+///
 /// For a pointer parameter that is only read, both checks make what it points to
 /// `const`: misc-const-correctness as `int const *p` and readability-non-const-parameter
 /// as `const int *p`. Applying both makes `const int const *p`, which GCC rejects
@@ -545,20 +556,23 @@ fn apply_fixes<'a>(
 /// Both diagnostics are about the same parameter if readability-non-const-parameter
 /// inserts `const` where the misc-const-correctness diagnostic points
 /// (the start of that parameter's declaration).
-fn is_redundant_pointee_fix(diag: &ExportedDiagnostic, all: &[ExportedDiagnostic]) -> bool {
+fn pointee_fix_supplier(diag: &ExportedDiagnostic, all: &[ExportedDiagnostic]) -> Option<usize> {
     let msg = &diag.diagnostic_message;
-    diag.diagnostic_name == "misc-const-correctness"
-        && msg.message.starts_with("pointee of variable ")
-        && !msg.replacements.is_empty()
-        && all.iter().any(|other| {
-            other.diagnostic_name == "readability-non-const-parameter"
-                && other.diagnostic_message.replacements.iter().any(|fix| {
-                    fix.file_path == msg.file_path
-                        && fix.offset == msg.file_offset
-                        && fix.length == 0
-                        && fix.replacement_text.trim() == "const"
-                })
-        })
+    if diag.diagnostic_name != "misc-const-correctness"
+        || !msg.message.starts_with("pointee of variable ")
+        || msg.replacements.is_empty()
+    {
+        return None;
+    }
+    all.iter().position(|other| {
+        other.diagnostic_name == "readability-non-const-parameter"
+            && other.diagnostic_message.replacements.iter().any(|fix| {
+                fix.file_path == msg.file_path
+                    && fix.offset == msg.file_offset
+                    && fix.length == 0
+                    && fix.replacement_text.trim() == "const"
+            })
+    })
 }
 
 /// Sort the replacements of one `diag` into [`TidyFixes::own`] or [`TidyFixes::others`].
@@ -566,6 +580,8 @@ fn is_redundant_pointee_fix(diag: &ExportedDiagnostic, all: &[ExportedDiagnostic
 /// The `id` identifies the diagnostic in the [`TidyFixes`].
 ///
 /// Returns the lines (in the analyzed file's `content`) that this diagnostic fixes.
+/// Returns [`None`] if a replacement is out of bounds of the analyzed file;
+/// then no part of the diagnostic's fix is kept, because half a fix can break the code.
 fn collect_diagnostic_fixes<'a>(
     id: usize,
     diag: &'a ExportedDiagnostic,
@@ -573,12 +589,13 @@ fn collect_diagnostic_fixes<'a>(
     content: &[u8],
     tidy_fixes: &mut TidyFixes,
     logs: &mut Vec<(log::Level, String)>,
-) -> Vec<u32> {
+) -> Option<Vec<u32>> {
     let build_dir = diag.build_directory.as_str();
     let mut fixed_lines = vec![];
+    let (mut own, mut others) = (vec![], vec![]);
     for replacement in &diag.diagnostic_message.replacements {
         if let Some(other) = paths.other_file(build_dir, &replacement.file_path) {
-            tidy_fixes.others.push(OtherFileFix {
+            others.push(OtherFileFix {
                 path: other,
                 diagnostic: diag.diagnostic_name.clone(),
                 id,
@@ -594,19 +611,23 @@ fn collect_diagnostic_fixes<'a>(
             if !fixed_lines.contains(&line) {
                 fixed_lines.push(line);
             }
-            tidy_fixes.own.push((id, Replacement::from(replacement)));
+            own.push((id, Replacement::from(replacement)));
         } else {
             logs.push((
                 log::Level::Warn,
                 format!(
-                    "Skipping a fix for {} that is out of bounds of {}: {replacement:?}",
+                    "Skipping the fix for {} because a part of it is out of bounds of {}: \
+                    {replacement:?}",
                     diag.diagnostic_name,
                     paths.target.to_string_lossy(),
                 ),
             ));
+            return None;
         }
     }
-    fixed_lines
+    tidy_fixes.own.extend(own);
+    tidy_fixes.others.extend(others);
+    Some(fixed_lines)
 }
 
 /// Find the notification (parsed from stdout) that matches a `diag`.
@@ -666,6 +687,20 @@ pub(super) fn patch_content(
     let mut last: Option<&Replacement> = None;
     for replacement in replacements {
         if replacement.length > 0 && last == Some(replacement) {
+            continue;
+        }
+        if replacement
+            .offset
+            .checked_add(replacement.length)
+            .is_none_or(|end| end > content.len())
+        {
+            logs.push((
+                log::Level::Warn,
+                format!(
+                    "Skipping a fix that is out of bounds of {}: {replacement:?}",
+                    file.to_string_lossy(),
+                ),
+            ));
             continue;
         }
         if replacement.offset < cursor {
