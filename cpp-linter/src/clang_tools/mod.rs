@@ -257,6 +257,7 @@ pub async fn capture_clang_tools_output(
         rest_api_client.end_log_group(&log_group_name);
     }
     check_format_failures(files)?;
+    check_tidy_failures(files)?;
     Ok(clang_versions)
 }
 
@@ -280,6 +281,30 @@ fn check_format_failures(files: &[Arc<Mutex<FileObj>>]) -> Result<(), ClangTaskE
     }
     if attempted > 0 && failed == attempted {
         return Err(ClangTaskError::FormatFailedOnAllFiles(failed));
+    }
+    Ok(())
+}
+
+/// Fail if clang-tidy did not analyze any of the files it was run on.
+///
+/// When clang-tidy does not analyze only some files, those files are counted as
+/// failed checks (see [`TidyAdvice::failed`](clang_tidy::TidyAdvice::failed)).
+/// But when it analyzes none of them, the cause is most likely the compilation
+/// database (eg. made in another folder, or without any entries), so there are no
+/// results worth reporting.
+fn check_tidy_failures(files: &[Arc<Mutex<FileObj>>]) -> Result<(), ClangTaskError> {
+    let (mut attempted, mut failed) = (0, 0);
+    for file in files {
+        let file = file.lock().map_err(|_| ClangCaptureError::MutexPoisoned)?;
+        if let Some(advice) = &file.tidy_advice {
+            attempted += 1;
+            if advice.failed {
+                failed += 1;
+            }
+        }
+    }
+    if attempted > 0 && failed == attempted {
+        return Err(ClangTaskError::TidyFailedOnAllFiles(failed));
     }
     Ok(())
 }
@@ -885,6 +910,40 @@ mod tests {
         let files = files_with_format_results(&[Some(true), None, Some(true)]);
         let err = check_format_failures(&files).unwrap_err();
         assert!(matches!(err, ClangTaskError::FormatFailedOnAllFiles(2)));
+    }
+
+    fn files_with_tidy_results(results: &[Option<bool>]) -> Vec<Arc<Mutex<FileObj>>> {
+        results
+            .iter()
+            .enumerate()
+            .map(|(i, failed)| {
+                let mut file = FileObj::new(PathBuf::from(format!("file{i}.cpp")));
+                file.tidy_advice = failed.map(|failed| clang_tidy::TidyAdvice {
+                    failed,
+                    ..Default::default()
+                });
+                Arc::new(Mutex::new(file))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tidy_failed_on_all_files() {
+        // `None` = clang-tidy was not run on the file (eg. `--ignore-tidy`)
+        let files = files_with_tidy_results(&[Some(true), None, Some(true)]);
+        let err = check_tidy_failures(&files).unwrap_err();
+        assert!(matches!(err, ClangTaskError::TidyFailedOnAllFiles(2)));
+        assert!(err.to_string().contains("compilation database"));
+    }
+
+    #[test]
+    fn tidy_failed_on_some_files() {
+        let files = files_with_tidy_results(&[Some(true), Some(false)]);
+        check_tidy_failures(&files).unwrap();
+        // clang-tidy was not run at all
+        let files = files_with_tidy_results(&[None, None]);
+        check_tidy_failures(&files).unwrap();
+        check_tidy_failures(&[]).unwrap();
     }
 
     #[test]
