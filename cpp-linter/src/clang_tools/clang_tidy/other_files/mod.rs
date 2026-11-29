@@ -413,11 +413,11 @@ pub fn apply_other_file_fixes(
         }
     }
     // a line is no longer fixed if only the fixes that are not applied changed it
-    for (index, ids) in dropped {
-        let Some((_, fixes)) = tidy_fixes.iter().find(|(i, _)| *i == index) else {
+    for (index, fixes) in tidy_fixes {
+        let Some(ids) = dropped.get(index) else {
             continue;
         };
-        let mut file = files[index]
+        let mut file = files[*index]
             .lock()
             .map_err(|_| ClangCaptureError::MutexPoisoned)?;
         let Some(advice) = file.tidy_advice.as_mut() else {

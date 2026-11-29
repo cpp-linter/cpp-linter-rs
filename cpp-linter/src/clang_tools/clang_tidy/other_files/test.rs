@@ -799,3 +799,24 @@ fn merge_fixes_from_several_files() {
         vec![insert("}"), insert("}"), insert(";")]
     );
 }
+
+#[test]
+fn overlapping_replacements() {
+    let fix = |offset, length, text: &str| Replacement {
+        offset,
+        length,
+        text: text.to_string(),
+    };
+    let a = fix(4, 3, "x");
+    for (b, expected) in [
+        (fix(4, 3, "x"), false),
+        (fix(4, 3, "y"), true),
+        (fix(6, 2, ""), true),
+        (fix(2, 3, ""), true),
+        (fix(7, 1, ""), false),
+        (fix(1, 3, ""), false),
+    ] {
+        assert_eq!(super::overlaps(&a, &b), expected, "{b:?}");
+        assert_eq!(super::overlaps(&b, &a), expected, "{b:?}");
+    }
+}

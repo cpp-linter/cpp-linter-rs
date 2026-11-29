@@ -1262,3 +1262,34 @@ fn fixes_match_clang_tidy_fix() {
         assert_eq!(patched, expected, "{name}");
     }
 }
+
+/// Fixes that can't be applied are skipped, and the rest are kept.
+#[test]
+fn patch_content_skips_bad_fixes() {
+    use super::{other_files::Replacement, patch_content};
+    let fix = |offset, length, text: &str| Replacement {
+        offset,
+        length,
+        text: text.to_string(),
+    };
+    let mut logs = vec![];
+    let patched = patch_content(
+        b"int a = 1;",
+        &[
+            fix(8, 1, "2"),
+            fix(8, 1, "2"),
+            fix(8, 2, "3;"),
+            fix(9, 5, ""),
+            fix(usize::MAX, 1, ""),
+            fix(0, 0, "const "),
+        ],
+        Path::new("a.c"),
+        &mut logs,
+    );
+    assert_eq!(patched, b"const int a = 2;");
+    let messages = logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>();
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert!(messages[0].starts_with("Skipping a fix that overlaps another fix in a.c"));
+    assert!(messages[1].starts_with("Skipping a fix that is out of bounds of a.c"));
+    assert!(messages[2].starts_with("Skipping a fix that is out of bounds of a.c"));
+}

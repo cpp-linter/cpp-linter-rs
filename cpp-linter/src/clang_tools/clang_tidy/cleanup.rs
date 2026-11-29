@@ -228,7 +228,24 @@ fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
                         | b"decltype"
                         | b"noexcept"
                 )
+                && name
+                    .checked_sub(1)
+                    .is_none_or(|before| may_precede_ctor_name(&tokens[before], content))
         })
+}
+
+/// Can `token` come right before a constructor's name?
+///
+/// This tells `S(int x) : a(x)` apart from the `:` in `c ? f(1) : g(2)`.
+fn may_precede_ctor_name(token: &Token, content: &[u8]) -> bool {
+    match token.kind {
+        Kind::Semi | Kind::LBrace | Kind::RBrace | Kind::Colon | Kind::Word => true,
+        Kind::Other => {
+            let text = &content[token.span.clone()];
+            matches!(text, b"::" | b">" | b">>" | b"]") || text.starts_with(b"#")
+        }
+        _ => false,
+    }
 }
 
 /// Is the `,` at `index` a separator in a constructor's initializer list?
@@ -444,6 +461,53 @@ mod test {
             clean("T(int v)\n    : [a(v)],\n      b(v) {}\n"),
             "T(int v)\n    : \n      b(v) {}\n"
         );
+    }
+
+    /// Separators in literals are not tokens, and other tokens are not separators.
+    #[test]
+    fn literals_and_operators() {
+        let cases = [
+            ("f(R\"x(a, )x\", [b]);", "f(R\"x(a, )x\" );"),
+            (
+                "f(u8\",\", L',', U\",\", [b]);",
+                "f(u8\",\", L',', U\",\" );",
+            ),
+            ("f('\\'', ',', [b]);", "f('\\'', ',' );"),
+            (
+                "f(1e+3, 1'000, .5, 0x1p-2, [b]);",
+                "f(1e+3, 1'000, .5, 0x1p-2 );",
+            ),
+            (
+                "x == y, x += 1, x != 2, (x, [b]);",
+                "x == y, x += 1, x != 2, (x );",
+            ),
+            (
+                "#define M(a, b) \\\n  f(a, )\nf(x, [b]);",
+                "#define M(a, b) \\\n  f(a, )\nf(x );",
+            ),
+            ("a = x ? f(1) : [g(2)], {}", "a = x ? f(1) : , {}"),
+            (": [x], {}", ": , {}"),
+            ("S() : [a()] {}", "S()   {}"),
+            ("S<T>::S() : [a()] {}", "S<T>::S()   {}"),
+            ("#if 1\nS() : [a()] {}", "#if 1\nS()   {}"),
+            ("\"open, [b]", "\"open, "),
+            ("/* open, [b]", "/* open, "),
+            ("\"open\nf(x, [b]);", "\"open\nf(x );"),
+            ("R\"x, [b]", "R\"x, "),
+            // these `:` are not a constructor's initializer list
+            ("x) : [a], {}", "x) : , {}"),
+            ("; x) : [a], {}", "; x) : , {}"),
+            ("noexcept : [a], {}", "noexcept : , {}"),
+            ("x : [a], {}", "x : , {}"),
+            ("x, f(1) : [a], {}", "x, f(1) : , {}"),
+            // these `,` are not in a constructor's initializer list
+            ("x; a, [b] {}", "x; a,  {}"),
+            ("a, [b] {}", "a,  {}"),
+            ("R\"x(open, [b]", "R\"x(open, "),
+        ];
+        for (marked, expected) in cases {
+            assert_eq!(clean(marked), expected, "{marked}");
+        }
     }
 
     /// A large initializer is not scanned again for every comma.
