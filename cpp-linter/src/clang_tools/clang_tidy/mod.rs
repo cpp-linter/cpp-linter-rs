@@ -380,6 +380,8 @@ struct ExportedDiagnostic {
 #[serde(rename_all = "PascalCase")]
 struct ExportedMessage {
     #[serde(default)]
+    message: String,
+    #[serde(default)]
     file_path: String,
     #[serde(default)]
     file_offset: usize,
@@ -474,6 +476,16 @@ fn apply_fixes<'a>(
 ) -> (Vec<u8>, TidyFixes) {
     let mut tidy_fixes = TidyFixes::default();
     for diag in &fixes.diagnostics {
+        if is_redundant_pointee_fix(diag, &fixes.diagnostics) {
+            logs.push((
+                log::Level::Info,
+                format!(
+                    "Skipping the fix of {} that readability-non-const-parameter also makes: {}",
+                    diag.diagnostic_name, diag.diagnostic_message.message,
+                ),
+            ));
+            continue;
+        }
         let first_other = tidy_fixes.others.len();
         let fixed_lines = collect_diagnostic_fixes(diag, paths, content, &mut tidy_fixes, logs);
         let other_fixes = &mut tidy_fixes.others[first_other..];
@@ -498,6 +510,35 @@ fn apply_fixes<'a>(
     }
     let patched = patch_content(content, &tidy_fixes.own, paths.target, logs);
     (patched, tidy_fixes)
+}
+
+/// Is `diag` a misc-const-correctness fix that a readability-non-const-parameter fix
+/// (in `all`) also makes?
+///
+/// For a pointer parameter that is only read, both checks make what it points to
+/// `const`: misc-const-correctness as `int const *p` and readability-non-const-parameter
+/// as `const int *p`. Applying both makes `const int const *p`, which GCC rejects
+/// (duplicate `const`). The fix of readability-non-const-parameter is kept,
+/// because it also fixes every other declaration of the function, and it does not
+/// change a macro that the parameter's type uses (eg. `int PTR p`).
+///
+/// Both diagnostics are about the same parameter if readability-non-const-parameter
+/// inserts `const` where the misc-const-correctness diagnostic points
+/// (the start of that parameter's declaration).
+fn is_redundant_pointee_fix(diag: &ExportedDiagnostic, all: &[ExportedDiagnostic]) -> bool {
+    let msg = &diag.diagnostic_message;
+    diag.diagnostic_name == "misc-const-correctness"
+        && msg.message.starts_with("pointee of variable ")
+        && !msg.replacements.is_empty()
+        && all.iter().any(|other| {
+            other.diagnostic_name == "readability-non-const-parameter"
+                && other.diagnostic_message.replacements.iter().any(|fix| {
+                    fix.file_path == msg.file_path
+                        && fix.offset == msg.file_offset
+                        && fix.length == 0
+                        && fix.replacement_text.trim() == "const"
+                })
+        })
 }
 
 /// Sort the replacements of one `diag` into [`TidyFixes::own`] or [`TidyFixes::others`].
@@ -588,7 +629,6 @@ pub(super) fn patch_content(
     replacements.dedup();
     let mut patched = Vec::with_capacity(content.len());
     let mut cursor = 0;
-    let mut last_qualifier: Option<(usize, &str)> = None;
     for replacement in replacements {
         if replacement.offset < cursor {
             logs.push((
@@ -600,46 +640,12 @@ pub(super) fn patch_content(
             ));
             continue;
         }
-        let qualifier = inserted_qualifier(replacement);
-        if let (Some(qualifier), Some((last_offset, last))) = (qualifier, last_qualifier)
-            && qualifier == last
-            && is_same_type(&content[last_offset..replacement.offset])
-        {
-            logs.push((
-                log::Level::Info,
-                format!(
-                    "Skipping a fix that adds `{qualifier}` again to the same type in {}: {replacement:?}",
-                    file.to_string_lossy(),
-                ),
-            ));
-            continue;
-        }
         patched.extend_from_slice(&content[cursor..replacement.offset]);
         patched.extend_from_slice(replacement.text.as_bytes());
         cursor = replacement.offset + replacement.length;
-        last_qualifier = qualifier.map(|qualifier| (cursor, qualifier));
     }
     patched.extend_from_slice(&content[cursor..]);
     patched
-}
-
-/// The `const` or `volatile` that a `replacement` only inserts (eg. `" const"`).
-fn inserted_qualifier(replacement: &Replacement) -> Option<&str> {
-    let text = replacement.text.trim();
-    (replacement.length == 0 && matches!(text, "const" | "volatile")).then_some(text)
-}
-
-/// Is the `text` between two inserted qualifiers only (part of) one type name?
-///
-/// Different checks can make the same type `const` in different places.
-/// For example, misc-const-correctness inserts `int const *p` and
-/// readability-non-const-parameter inserts `const int *p`; applying both makes
-/// `const int const *p`, which compilers reject (duplicate `const`).
-/// A `*` or `&` (or anything else) in between means the qualifiers apply to
-/// different things (eg. `const int *const p`), so both are kept.
-fn is_same_type(text: &[u8]) -> bool {
-    text.iter()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b' ' | b'\t'))
 }
 
 /// Write the `patched` content of a `file` to the cache.
