@@ -24,6 +24,7 @@ use crate::{
     markdown::{self, Status},
 };
 
+mod cleanup;
 pub mod other_files;
 use other_files::{OtherFileFix, Replacement, TidyFixes};
 
@@ -77,20 +78,22 @@ pub struct TidyNotification {
     /// The list of line numbers (in the analyzed file) that clang-tidy suggested fixes for.
     pub fixed_lines: Vec<u32>,
 
-    /// The parts of the diagnostic's fix that were not applied to other files
-    /// (eg. a header that is not one of the analyzed files).
+    /// Why the diagnostic's fix was not applied: it also changes another file where it
+    /// cannot be applied (eg. a header that is not one of the analyzed files).
     ///
-    /// Users have to apply these parts themselves, so they are mentioned in the
-    /// thread comment and PR review.
+    /// Half a fix often breaks the code (eg. a function's definition that no longer
+    /// matches its declaration), so no part of such a fix is applied. Users have to
+    /// apply the fix themselves, so this is mentioned in the thread comment and PR review.
     pub skipped_fixes: Vec<SkippedFix>,
 }
 
-/// A part of a clang-tidy fix that was not applied to another file.
+/// A clang-tidy fix that was not applied, because it also changes another file
+/// where it cannot be applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedFix {
     /// The other file's path (relative to the repository root, if possible).
     pub file: String,
-    /// Why the fix was not applied to the other file.
+    /// Why the fix cannot be applied to the other file.
     pub reason: String,
 }
 
@@ -98,7 +101,7 @@ impl SkippedFix {
     /// Describe the skipped fix in a sentence (in markdown).
     pub fn describe(&self) -> String {
         format!(
-            "Part of this fix was not applied to `{}` because {}.",
+            "This fix was not applied because it also changes `{}`, and {}.",
             self.file, self.reason
         )
     }
@@ -475,7 +478,7 @@ fn apply_fixes<'a>(
     logs: &mut Vec<(log::Level, String)>,
 ) -> (Vec<u8>, TidyFixes) {
     let mut tidy_fixes = TidyFixes::default();
-    for diag in &fixes.diagnostics {
+    for (id, diag) in fixes.diagnostics.iter().enumerate() {
         if is_redundant_pointee_fix(diag, &fixes.diagnostics) {
             logs.push((
                 log::Level::Info,
@@ -499,7 +502,7 @@ fn apply_fixes<'a>(
             continue;
         }
         let first_other = tidy_fixes.others.len();
-        let fixed_lines = collect_diagnostic_fixes(diag, paths, content, &mut tidy_fixes, logs);
+        let fixed_lines = collect_diagnostic_fixes(id, diag, paths, content, &mut tidy_fixes, logs);
         let other_fixes = &mut tidy_fixes.others[first_other..];
         if fixed_lines.is_empty() && other_fixes.is_empty() {
             continue;
@@ -520,7 +523,12 @@ fn apply_fixes<'a>(
             });
         }
     }
-    let patched = patch_content(content, &tidy_fixes.own, paths.target, logs);
+    let own = tidy_fixes
+        .own
+        .iter()
+        .map(|(_, r)| r.clone())
+        .collect::<Vec<_>>();
+    let patched = patch_content(content, &own, paths.target, logs);
     (patched, tidy_fixes)
 }
 
@@ -555,8 +563,11 @@ fn is_redundant_pointee_fix(diag: &ExportedDiagnostic, all: &[ExportedDiagnostic
 
 /// Sort the replacements of one `diag` into [`TidyFixes::own`] or [`TidyFixes::others`].
 ///
+/// The `id` identifies the diagnostic in the [`TidyFixes`].
+///
 /// Returns the lines (in the analyzed file's `content`) that this diagnostic fixes.
 fn collect_diagnostic_fixes<'a>(
+    id: usize,
     diag: &'a ExportedDiagnostic,
     paths: &mut FixPaths<'a>,
     content: &[u8],
@@ -570,6 +581,7 @@ fn collect_diagnostic_fixes<'a>(
             tidy_fixes.others.push(OtherFileFix {
                 path: other,
                 diagnostic: diag.diagnostic_name.clone(),
+                id,
                 replacement: Replacement::from(replacement),
                 note: None,
             });
@@ -582,7 +594,7 @@ fn collect_diagnostic_fixes<'a>(
             if !fixed_lines.contains(&line) {
                 fixed_lines.push(line);
             }
-            tidy_fixes.own.push(Replacement::from(replacement));
+            tidy_fixes.own.push((id, Replacement::from(replacement)));
         } else {
             logs.push((
                 log::Level::Warn,
@@ -624,7 +636,18 @@ fn find_note<'a, 'n>(
     })
 }
 
-/// Apply the given `replacements` onto a file's original `content`.
+/// Apply the given `replacements` onto a file's original `content`,
+/// the way `clang-tidy --fix` does.
+///
+/// The `replacements` are applied in their given order (clang-tidy's order),
+/// except that they are sorted by offset (an insertion before a replacement at the same
+/// offset). So, when several fixes insert text at the same offset, every text is
+/// inserted, in clang-tidy's order (eg. a `}` for each of the nested `if` statements
+/// that readability-braces-around-statements adds braces to). An identical replacement
+/// of text is only applied once. A replacement that overlaps another is not applied.
+///
+/// Afterward, the separators that the applied fixes left behind are removed
+/// (see [`cleanup::cleanup()`]).
 ///
 /// The `file` is only used in log messages.
 pub(super) fn patch_content(
@@ -633,15 +656,18 @@ pub(super) fn patch_content(
     file: &Path,
     logs: &mut Vec<(log::Level, String)>,
 ) -> Vec<u8> {
-    // clang-tidy already discards conflicting fixes before exporting them,
-    // but be defensive about duplicates and overlaps anyway.
-    // Duplicates are expected when several translation units fix the same header.
     let mut replacements = replacements.iter().collect::<Vec<_>>();
-    replacements.sort();
-    replacements.dedup();
+    // a stable sort keeps clang-tidy's order of fixes at the same offset
+    replacements.sort_by_key(|r| (r.offset, r.length > 0));
     let mut patched = Vec::with_capacity(content.len());
+    // the ranges of the applied fixes' text in `patched`
+    let mut edits = vec![];
     let mut cursor = 0;
+    let mut last: Option<&Replacement> = None;
     for replacement in replacements {
+        if replacement.length > 0 && last == Some(replacement) {
+            continue;
+        }
         if replacement.offset < cursor {
             logs.push((
                 log::Level::Warn,
@@ -653,11 +679,14 @@ pub(super) fn patch_content(
             continue;
         }
         patched.extend_from_slice(&content[cursor..replacement.offset]);
+        let start = patched.len();
         patched.extend_from_slice(replacement.text.as_bytes());
+        edits.push(start..patched.len());
         cursor = replacement.offset + replacement.length;
+        last = Some(replacement);
     }
     patched.extend_from_slice(&content[cursor..]);
-    patched
+    cleanup::cleanup(patched, &edits)
 }
 
 /// Write the `patched` content of a `file` to the cache.

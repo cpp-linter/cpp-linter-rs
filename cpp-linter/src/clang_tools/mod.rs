@@ -131,6 +131,8 @@ async fn analyze_files(
             tidy_fixes.push((index, fixes));
         }
     }
+    // in the order of `files`, so fixes for other files are applied the same way every time
+    tidy_fixes.sort_by_key(|(index, _)| *index);
     apply_other_file_fixes(files, &tidy_fixes, &clang_params, &mut logs)?;
 
     let mut executors = JoinSet::new();

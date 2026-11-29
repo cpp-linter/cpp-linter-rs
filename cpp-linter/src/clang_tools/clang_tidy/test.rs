@@ -329,7 +329,7 @@ fn suggestion_help_lists_a_multi_line_fix_once() {
     let mut note = dummy_note("demo.cpp", vec![5, 6]);
     note.skipped_fixes.push(SkippedFix {
         file: "demo.h".to_string(),
-        reason: "it is not one of the analyzed files".to_string(),
+        reason: "that file is not one of the analyzed files".to_string(),
     });
     let advice = TidyAdvice {
         notes: vec![note],
@@ -337,7 +337,10 @@ fn suggestion_help_lists_a_multi_line_fix_once() {
     };
     let help = advice.get_suggestion_help(1, 10);
     assert_eq!(help.matches("a dummy rationale").count(), 1);
-    assert_eq!(help.matches("/m/w.png\"> Part of this fix").count(), 1);
+    assert_eq!(
+        help.matches("/m/w.png\"> This fix was not applied").count(),
+        1
+    );
     // The note is still listed when only one of its fixed lines is in the hunk.
     let help = advice.get_suggestion_help(6, 8);
     assert_eq!(help.matches("a dummy rationale").count(), 1);
@@ -350,7 +353,7 @@ fn suggestion_help_with_skipped_fixes() {
     let mut note = dummy_note("demo.cpp", vec![5]);
     note.skipped_fixes.push(SkippedFix {
         file: "demo.h".to_string(),
-        reason: "it is not one of the analyzed files".to_string(),
+        reason: "that file is not one of the analyzed files".to_string(),
     });
     let advice = TidyAdvice {
         notes: vec![note],
@@ -358,8 +361,8 @@ fn suggestion_help_with_skipped_fixes() {
     };
     let help = advice.get_suggestion_help(5, 5);
     assert!(help.contains(
-        "/m/w.png\"> Part of this fix was not applied to `demo.h` \
-        because it is not one of the analyzed files.\n"
+        "/m/w.png\"> This fix was not applied because it also changes `demo.h`, \
+        and that file is not one of the analyzed files.\n"
     ));
 }
 
@@ -713,6 +716,7 @@ fn apply_exported_fixes() {
         vec![OtherFileFix {
             path: tmp.path().join("fix.h"),
             diagnostic: "modernize-use-auto".to_string(),
+            id: 0,
             replacement: Replacement {
                 offset: 0,
                 length: 4,
@@ -1154,4 +1158,83 @@ fn tidy_fixes_add_const_once() {
         notes.iter().all(|note| !note.fixed_lines.is_empty()),
         "{notes:#?}"
     );
+}
+
+/// The fixes of several checks are applied to the cached copy the way
+/// `clang-tidy --fix` applies them to the file.
+#[test]
+fn fixes_match_clang_tidy_fix() {
+    let cases = [
+        // nested `if` statements get a closing brace each
+        (
+            "nested.c",
+            "int f(int a, int b) {\n  int r = 0;\n  if (a)\n    if (b)\n      r = 1;\n  return r;\n}\n",
+            "-*,readability-braces-around-statements",
+        ),
+        // removed initializers leave no separators behind
+        (
+            "init.cpp",
+            "struct T {\n  T() : a(0), b(1), c(2) {}\n  int a;\n  int b;\n  int c;\n};\n",
+            "-*,modernize-use-default-member-init",
+        ),
+        (
+            "partial.cpp",
+            "struct S {\n  S();\n};\nstruct T {\n  T(int v) : a(v), s() {}\n  int a;\n  S s;\n};\n",
+            "-*,readability-redundant-member-init",
+        ),
+        (
+            "assert.cpp",
+            "static_assert(sizeof(int) >= 4, \"\");\n",
+            "-*,modernize-unary-static-assert",
+        ),
+        // fixes that insert text at the same offset keep clang-tidy's order
+        (
+            "order.cpp",
+            "class C {\npublic:\n  int get_size();\nprivate:\n  int total = 0;\n};\n\
+            int C::get_size() { return total; }\n",
+            "-*,modernize-use-trailing-return-type,readability-make-member-function-const",
+        ),
+    ];
+    let tidy = get_tidy_exe();
+    for (name, source, checks) in cases {
+        let tmp = tempfile::TempDir::with_prefix("cpp-linter-unit-tests_").unwrap();
+        fs::write(tmp.path().join(name), source).unwrap();
+        let mut clang_params = make_clang_params(tmp.path(), Some(tidy.clone()));
+        clang_params.tidy_checks = checks.to_string();
+        clang_params.extra_args = vec!["-std=c++17".to_string()];
+        if name.ends_with(".c") {
+            clang_params.extra_args.clear();
+        }
+        clang_params.gen_patch = true;
+        let file = Mutex::new(FileObj::new(PathBuf::from(name)));
+        let mut file = file.lock().unwrap();
+        run_clang_tidy(&mut file, &clang_params).unwrap();
+        let patched = fs::read_to_string(file.patched_path.as_ref().unwrap()).unwrap();
+        // the worktree is untouched
+        assert_eq!(fs::read_to_string(tmp.path().join(name)).unwrap(), source);
+
+        // let clang-tidy fix a copy
+        let fixed_dir = tmp.path().join("fixed");
+        fs::create_dir(&fixed_dir).unwrap();
+        fs::write(fixed_dir.join(name), source).unwrap();
+        let mut cmd = std::process::Command::new(&tidy);
+        cmd.current_dir(&fixed_dir)
+            .args(["-checks", checks, "-fix"])
+            .args(
+                clang_params
+                    .extra_args
+                    .iter()
+                    .map(|a| format!("--extra-arg={a}")),
+            )
+            .arg(name);
+        let output = cmd.output().unwrap();
+        let expected = fs::read_to_string(fixed_dir.join(name)).unwrap();
+        assert_ne!(
+            expected,
+            source,
+            "clang-tidy did not fix {name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(patched, expected, "{name}");
+    }
 }

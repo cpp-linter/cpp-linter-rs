@@ -1,0 +1,461 @@
+//! Cleaning up around applied clang-tidy fixes, like `clang-tidy --fix` does.
+//!
+//! Some clang-tidy fixes only delete an item from a list and leave its separator
+//! behind. For example, `modernize-use-default-member-init` deletes the initializers
+//! of `T() : a(0), b(1) {}` and leaves `T() : , {}`. `clang-tidy --fix` (and
+//! `clang-apply-replacements`) clean up around the applied fixes with
+//! `clang::format::cleanupAroundReplacements()`, which removes such separators.
+//! This module does the same for the separators that clang-format's cleaner removes:
+//!
+//! | left | right | removed |
+//! |------|-------|---------|
+//! | `,` | `,` | the right `,` |
+//! | `:` of a constructor's initializer list | `,` | the `,` |
+//! | `(` | `,` | the `,` |
+//! | `,` | `)` | the `,` |
+//! | `,` in a constructor's initializer list | `{` | the `,` |
+//! | `:` of a constructor's initializer list | `{` | the `:` |
+//! | `:` of a constructor's initializer list | `=` | the `:` |
+//!
+//! Unlike clang-format, a separator is only removed next to an applied fix
+//! (not anywhere on a line that a fix touched), and code in preprocessor directives
+//! is left alone.
+
+use std::ops::Range;
+
+/// The kinds of tokens that matter to [`cleanup()`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Comma,
+    Colon,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    Equal,
+    Semi,
+    /// An identifier or keyword.
+    Word,
+    /// Anything else (numbers, literals, other punctuation, preprocessor directives).
+    Other,
+}
+
+#[derive(Debug, Clone)]
+struct Token {
+    kind: Kind,
+    span: Range<usize>,
+}
+
+/// Remove the separators that the applied fixes left behind in `patched`.
+///
+/// `edits` are the byte ranges (in `patched`) of the applied fixes' replacement text;
+/// an empty range is where a fix deleted text.
+pub(super) fn cleanup(patched: Vec<u8>, edits: &[Range<usize>]) -> Vec<u8> {
+    if edits.is_empty() {
+        return patched;
+    }
+    let tokens = tokenize(&patched);
+    let ctor_colon = tokens
+        .iter()
+        .enumerate()
+        .map(|(i, _)| is_ctor_colon(&tokens, &patched, i))
+        .collect::<Vec<_>>();
+    let ctor_comma = tokens
+        .iter()
+        .enumerate()
+        .map(|(i, t)| t.kind == Kind::Comma && is_in_ctor_initializers(&tokens, &ctor_colon, i))
+        .collect::<Vec<_>>();
+    let mut deleted = vec![false; tokens.len()];
+    let all_tokens = &tokens;
+    let is = |kind: Kind| move |i: usize| all_tokens[i].kind == kind;
+    let colon = |i: usize| ctor_colon[i];
+    let ctor_comma_at = |i: usize| ctor_comma[i];
+
+    // the same rules, in the same order, as clang-format's `Cleaner`
+    cleanup_pair(
+        &tokens,
+        &mut deleted,
+        edits,
+        is(Kind::Comma),
+        is(Kind::Comma),
+        false,
+    );
+    cleanup_pair(&tokens, &mut deleted, edits, colon, is(Kind::Comma), false);
+    cleanup_pair(
+        &tokens,
+        &mut deleted,
+        edits,
+        is(Kind::LParen),
+        is(Kind::Comma),
+        false,
+    );
+    cleanup_pair(
+        &tokens,
+        &mut deleted,
+        edits,
+        is(Kind::Comma),
+        is(Kind::RParen),
+        true,
+    );
+    cleanup_pair(
+        &tokens,
+        &mut deleted,
+        edits,
+        ctor_comma_at,
+        is(Kind::LBrace),
+        true,
+    );
+    cleanup_pair(&tokens, &mut deleted, edits, colon, is(Kind::LBrace), true);
+    cleanup_pair(&tokens, &mut deleted, edits, colon, is(Kind::Equal), true);
+
+    if !deleted.contains(&true) {
+        return patched;
+    }
+    // like clang-format, delete adjacent tokens (and the space between them) at once
+    let mut out = Vec::with_capacity(patched.len());
+    let mut cursor = 0;
+    let mut index = 0;
+    while index < tokens.len() {
+        if !deleted[index] {
+            index += 1;
+            continue;
+        }
+        let start = tokens[index].span.start;
+        while deleted.get(index + 1) == Some(&true) {
+            index += 1;
+        }
+        out.extend_from_slice(&patched[cursor..start]);
+        cursor = tokens[index].span.end;
+        index += 1;
+    }
+    out.extend_from_slice(&patched[cursor..]);
+    out
+}
+
+/// Delete one token of each pair of adjacent (not deleted) tokens that match
+/// `left` and `right`, if an applied fix touches the space between them.
+///
+/// If `delete_left` is false, the right token is deleted and the left token is
+/// paired with the next token.
+fn cleanup_pair(
+    tokens: &[Token],
+    deleted: &mut [bool],
+    edits: &[Range<usize>],
+    left: impl Fn(usize) -> bool,
+    right: impl Fn(usize) -> bool,
+    delete_left: bool,
+) {
+    let next = |deleted: &[bool], from: usize| (from + 1..tokens.len()).find(|i| !deleted[*i]);
+    let Some(mut l) = (0..tokens.len()).find(|i| !deleted[*i]) else {
+        return;
+    };
+    while let Some(r) = next(deleted, l) {
+        if left(l) && right(r) && touches_fix(edits, tokens[l].span.end, tokens[r].span.start) {
+            if delete_left {
+                deleted[l] = true;
+            } else {
+                deleted[r] = true;
+                continue;
+            }
+        }
+        l = r;
+    }
+}
+
+/// Does an applied fix touch the space between `start` and `end`?
+fn touches_fix(edits: &[Range<usize>], start: usize, end: usize) -> bool {
+    edits.iter().any(|e| e.end >= start && e.start <= end)
+}
+
+/// Is the token at `index` the `:` that starts a constructor's initializer list?
+///
+/// That is, a `:` after the `)` (or `noexcept`) that closes a function's parameters.
+fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
+    if tokens[index].kind != Kind::Colon || index == 0 {
+        return false;
+    }
+    let mut prev = index - 1;
+    if tokens[prev].kind == Kind::Word && &content[tokens[prev].span.clone()] == b"noexcept" {
+        let Some(p) = prev.checked_sub(1) else {
+            return false;
+        };
+        prev = p;
+    }
+    if tokens[prev].kind != Kind::RParen {
+        return false;
+    }
+    // find the matching `(` and look at what precedes it
+    let mut depth = 0usize;
+    for i in (0..=prev).rev() {
+        match tokens[i].kind {
+            Kind::RParen => depth += 1,
+            Kind::LParen => {
+                depth -= 1;
+                if depth == 0 {
+                    return i.checked_sub(1).is_some_and(|name| {
+                        tokens[name].kind == Kind::Word
+                            && !matches!(
+                                &content[tokens[name].span.clone()],
+                                b"case"
+                                    | b"if"
+                                    | b"while"
+                                    | b"for"
+                                    | b"switch"
+                                    | b"return"
+                                    | b"sizeof"
+                                    | b"alignof"
+                                    | b"decltype"
+                                    | b"noexcept"
+                            )
+                    });
+                }
+            }
+            Kind::Semi | Kind::LBrace | Kind::RBrace => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Is the `,` at `index` a separator in a constructor's initializer list?
+fn is_in_ctor_initializers(tokens: &[Token], ctor_colon: &[bool], index: usize) -> bool {
+    let mut depth = 0usize;
+    for i in (0..index).rev() {
+        match tokens[i].kind {
+            Kind::RParen | Kind::RBrace => depth += 1,
+            Kind::LParen | Kind::LBrace => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            Kind::Semi if depth == 0 => return false,
+            Kind::Colon if depth == 0 => return ctor_colon[i],
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Split C/C++ `content` into tokens, skipping whitespace and comments.
+fn tokenize(content: &[u8]) -> Vec<Token> {
+    let mut tokens = vec![];
+    let len = content.len();
+    let mut i = 0;
+    let mut line_start = true;
+    while i < len {
+        let c = content[i];
+        let start = i;
+        if c == b'\n' {
+            line_start = true;
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == b'/' && content.get(i + 1) == Some(&b'/') {
+            while i < len && content[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && content.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i < len && !(content[i] == b'*' && content.get(i + 1) == Some(&b'/')) {
+                i += 1;
+            }
+            i = (i + 2).min(len);
+            continue;
+        }
+        let at_line_start = line_start;
+        line_start = false;
+        let kind = if c == b'#' && at_line_start {
+            // a preprocessor directive, including its continuation lines
+            while i < len && content[i] != b'\n' {
+                if content[i] == b'\\' && content.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                i += 1;
+            }
+            Kind::Other
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            while i < len && (content[i].is_ascii_alphanumeric() || content[i] == b'_') {
+                i += 1;
+            }
+            if content[i - 1] == b'R' && content.get(i) == Some(&b'"') {
+                i = skip_raw_string(content, i);
+                Kind::Other
+            } else if matches!(content.get(i), Some(b'"' | b'\''))
+                && matches!(&content[start..i], b"L" | b"u" | b"U" | b"u8")
+            {
+                i = skip_quoted(content, i);
+                Kind::Other
+            } else {
+                Kind::Word
+            }
+        } else if c.is_ascii_digit()
+            || (c == b'.' && content.get(i + 1).is_some_and(u8::is_ascii_digit))
+        {
+            // numbers, including digit separators (`1'000`) and exponents (`1e+3`)
+            i += 1;
+            while i < len {
+                let n = content[i];
+                let is_sign =
+                    matches!(n, b'+' | b'-') && matches!(content[i - 1], b'e' | b'E' | b'p' | b'P');
+                if !(n.is_ascii_alphanumeric() || matches!(n, b'.' | b'_' | b'\'') || is_sign) {
+                    break;
+                }
+                i += 1;
+            }
+            Kind::Other
+        } else if c == b'"' || c == b'\'' {
+            i = skip_quoted(content, i);
+            Kind::Other
+        } else {
+            i += 1;
+            match c {
+                b',' => Kind::Comma,
+                b':' if content.get(i) == Some(&b':') => {
+                    i += 1;
+                    Kind::Other
+                }
+                b':' => Kind::Colon,
+                b'(' => Kind::LParen,
+                b')' => Kind::RParen,
+                b'{' => Kind::LBrace,
+                b'}' => Kind::RBrace,
+                b';' => Kind::Semi,
+                b'=' if content.get(i) == Some(&b'=') => {
+                    i += 1;
+                    Kind::Other
+                }
+                b'=' => Kind::Equal,
+                b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^'
+                    if content.get(i) == Some(&b'=') =>
+                {
+                    i += 1;
+                    Kind::Other
+                }
+                _ => Kind::Other,
+            }
+        };
+        tokens.push(Token {
+            kind,
+            span: start..i,
+        });
+    }
+    tokens
+}
+
+/// Skip a string or character literal that starts (with its quote) at `start`.
+///
+/// Returns the offset after the closing quote.
+fn skip_quoted(content: &[u8], start: usize) -> usize {
+    let quote = content[start];
+    let mut i = start + 1;
+    while i < content.len() {
+        match content[i] {
+            b'\\' => i += 2,
+            b'\n' => return i,
+            c if c == quote => return i + 1,
+            _ => i += 1,
+        }
+    }
+    content.len()
+}
+
+/// Skip a raw string literal whose `"` is at `start` (eg. `R"x(...)x"`).
+///
+/// Returns the offset after the closing `"`.
+fn skip_raw_string(content: &[u8], start: usize) -> usize {
+    let Some(open) = content[start..].iter().position(|c| *c == b'(') else {
+        return content.len();
+    };
+    let delimiter = &content[start + 1..start + open];
+    let mut closing = vec![b')'];
+    closing.extend_from_slice(delimiter);
+    closing.push(b'"');
+    content[start + open..]
+        .windows(closing.len())
+        .position(|w| w == closing.as_slice())
+        .map_or(content.len(), |p| start + open + p + closing.len())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test {
+    use super::cleanup;
+
+    /// Delete each `[...]` from `marked`, then clean up around the deletions.
+    fn clean(marked: &str) -> String {
+        let mut patched = vec![];
+        let mut edits = vec![];
+        let mut skip = false;
+        for c in marked.bytes() {
+            match c {
+                b'[' => {
+                    skip = true;
+                    edits.push(patched.len()..patched.len());
+                }
+                b']' => skip = false,
+                _ if !skip => patched.push(c),
+                _ => {}
+            }
+        }
+        String::from_utf8(cleanup(patched, &edits)).unwrap()
+    }
+
+    #[test]
+    fn ctor_initializers() {
+        assert_eq!(clean("T() : [a(0)], [b(1)], [c(2)] {}"), "T()   {}");
+        assert_eq!(clean("T() : [a(0)], b(1) {}"), "T() :  b(1) {}");
+        assert_eq!(clean("T() : a(0), [b(1)] {}"), "T() : a(0)  {}");
+        assert_eq!(clean("T() : a{0}, [b{1}], c{2} {}"), "T() : a{0},  c{2} {}");
+        assert_eq!(clean("T() noexcept : [a(0)] {}"), "T() noexcept   {}");
+        assert_eq!(
+            clean("T(const T&) : [x(1)]= default;"),
+            "T(const T&)  = default;"
+        );
+        assert_eq!(
+            clean("T(int v)\n    : [a(v)],\n      b(v) {}\n"),
+            "T(int v)\n    : \n      b(v) {}\n"
+        );
+    }
+
+    #[test]
+    fn argument_lists() {
+        assert_eq!(
+            clean("static_assert(x > 1, [\"msg\"]);"),
+            "static_assert(x > 1 );"
+        );
+        assert_eq!(clean("f([a], b);"), "f( b);");
+        assert_eq!(clean("f(a, [b], c);"), "f(a,  c);");
+    }
+
+    #[test]
+    fn left_alone() {
+        // nothing was deleted next to these separators
+        assert_eq!(clean("f(a, {1}); [x];"), "f(a, {1}); ;");
+        // a braced argument is not a constructor's initializer
+        assert_eq!(clean("f(a, [b]{1});"), "f(a, {1});");
+        // `case (1): {` is not a constructor's initializer list
+        assert_eq!(
+            clean("switch (x) { case (1):[ y = 1;] {} }"),
+            "switch (x) { case (1): {} }"
+        );
+        // separators in comments, strings and macros
+        assert_eq!(clean("f(a /* , */, [b]);"), "f(a /* , */ );");
+        assert_eq!(clean("s = \",\"[ x];"), "s = \",\";");
+        assert_eq!(
+            clean("#define M(a, b) f(a, , b)\nint [x];"),
+            "#define M(a, b) f(a, , b)\nint ;"
+        );
+        // `::` is not a `:`
+        assert_eq!(
+            clean("T() : ::ns::Base(), [b(1)] {}"),
+            "T() : ::ns::Base()  {}"
+        );
+    }
+}
