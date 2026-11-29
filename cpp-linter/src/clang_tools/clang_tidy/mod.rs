@@ -484,6 +484,18 @@ fn apply_fixes<'a>(
                     diag.diagnostic_name, diag.diagnostic_message.message,
                 ),
             ));
+            // readability-non-const-parameter inserts its `const` where this diagnostic points,
+            // so this diagnostic is fixed (on that line) too.
+            let own_line = paths
+                .other_file(&diag.build_directory, &diag.diagnostic_message.file_path)
+                .is_none()
+                .then(|| offset_to_line(content, diag.diagnostic_message.file_offset));
+            if let Some(line) = own_line
+                && let Some(note) = find_note(diag, paths, content, notes)
+                && !note.fixed_lines.contains(&line)
+            {
+                note.fixed_lines.push(line);
+            }
             continue;
         }
         let first_other = tidy_fixes.others.len();

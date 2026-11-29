@@ -1135,4 +1135,10 @@ fn tidy_fixes_add_const_once() {
             .replace("(int *p)", "(const int *p)")
             .replace("(int PTR q)", "(const int PTR q)")
     );
+    // the skipped diagnostic is still fixed (by the other fix), eg. for the PR review
+    let notes = &file.tidy_advice.as_ref().unwrap().notes;
+    assert!(
+        notes.iter().all(|note| !note.fixed_lines.is_empty()),
+        "{notes:#?}"
+    );
 }
