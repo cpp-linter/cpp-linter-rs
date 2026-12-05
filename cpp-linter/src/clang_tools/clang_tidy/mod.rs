@@ -24,7 +24,9 @@ use crate::{
     markdown::{self, Status},
 };
 
+mod cache;
 pub mod other_files;
+use cache::{TidyCache, TidyRun};
 use other_files::{OtherFileFix, Replacement, TidyFixes};
 
 /// Used to deserialize a json compilation database's translation unit.
@@ -685,10 +687,14 @@ pub(super) fn write_cache(
 /// Build the clang-tidy command that analyzes the given `file`.
 ///
 /// clang-tidy exports its fixes to `fixes_path` instead of applying them.
+///
+/// If `list_headers` is true, clang-tidy also lists the opened headers on stderr
+/// (see [`cache::LIST_HEADERS_ARG`]).
 fn build_tidy_command(
     file: &FileObj,
     clang_params: &ClangParams,
     fixes_path: &Path,
+    list_headers: bool,
 ) -> Result<Command, ClangCaptureError> {
     let cmd_path = clang_params
         .clang_tidy_command
@@ -723,6 +729,9 @@ fn build_tidy_command(
         );
         cmd.args(["--line-filter", filter.as_str()]);
     }
+    if list_headers {
+        cmd.arg(cache::LIST_HEADERS_ARG);
+    }
     cmd.arg("--export-fixes");
     cmd.arg(fixes_path);
     cmd.arg(tool_file_arg(&file.name));
@@ -745,23 +754,31 @@ fn remove_file_if_exists(path: &Path) -> Result<(), ClangCaptureError> {
 /// Read (and then remove) the fixes that clang-tidy exported to `fixes_path`.
 ///
 /// clang-tidy does not write the file if there was nothing to report.
-fn read_exported_fixes(fixes_path: &Path) -> Result<ExportedFixes, ClangCaptureError> {
-    let file_name = fixes_path.to_string_lossy().to_string();
+fn read_exported_fixes(fixes_path: &Path) -> Result<Option<String>, ClangCaptureError> {
     let yml = match fs::read_to_string(fixes_path) {
         Ok(yml) => yml,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ExportedFixes::default());
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
             return Err(ClangCaptureError::ReadFileFailed {
-                file_name,
+                file_name: fixes_path.to_string_lossy().to_string(),
                 source: e,
             });
         }
     };
     remove_file_if_exists(fixes_path)?;
-    serde_saphyr::from_str(&yml).map_err(|e| ClangCaptureError::ParseFixesFailed {
-        file_name,
+    Ok(Some(yml))
+}
+
+/// Parse the fixes that clang-tidy exported to `fixes_path` (if any).
+fn parse_exported_fixes(
+    yml: Option<&str>,
+    fixes_path: &Path,
+) -> Result<ExportedFixes, ClangCaptureError> {
+    let Some(yml) = yml else {
+        return Ok(ExportedFixes::default());
+    };
+    serde_saphyr::from_str(yml).map_err(|e| ClangCaptureError::ParseFixesFailed {
+        file_name: fixes_path.to_string_lossy().to_string(),
         source: Box::new(e),
     })
 }
@@ -812,6 +829,53 @@ pub(crate) fn tidy_failure(
     })
 }
 
+/// Run clang-tidy on `file`.
+///
+/// Returns the run's results and clang-tidy's whole stderr (which lists the opened
+/// headers if `list_headers` is true).
+fn run_tidy_command(
+    file: &FileObj,
+    clang_params: &ClangParams,
+    fixes_path: &Path,
+    list_headers: bool,
+    logs: &mut Vec<(log::Level, String)>,
+) -> Result<(TidyRun, String), ClangCaptureError> {
+    let file_name = file.name.to_string_lossy();
+    let mut cmd = build_tidy_command(file, clang_params, fixes_path, list_headers)?;
+    logs.push((
+        log::Level::Info,
+        format!(
+            "Running \"{} {}\"",
+            cmd.get_program().to_string_lossy(),
+            cmd.get_args()
+                .map(|x| x.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+    ));
+    let output = cmd
+        .output()
+        .map_err(|e| ClangCaptureError::FailedToRunCommand {
+            task: format!("execute clang-tidy on file {file_name}"),
+            source: e,
+        })?;
+    // Read (and remove) the exported fixes even if clang-tidy failed.
+    let fixes = read_exported_fixes(fixes_path)?;
+    let raw_stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let stderr = if list_headers {
+        cache::strip_header_list(&raw_stderr)
+    } else {
+        raw_stderr.clone()
+    };
+    let run = TidyRun {
+        stdout: output.stdout,
+        stderr,
+        success: output.status.success(),
+        fixes,
+    };
+    Ok((run, raw_stderr))
+}
+
 /// Run clang-tidy, then parse and return it's output.
 ///
 /// clang-tidy is not allowed to modify any files.
@@ -845,58 +909,55 @@ pub fn run_clang_tidy(
     // Don't let a stale file from a previous run get used.
     remove_file_if_exists(&fixes_path)?;
 
-    let mut cmd = build_tidy_command(file, clang_params, &fixes_path)?;
-    let mut logs = vec![(
-        log::Level::Info,
-        format!(
-            "Running \"{} {}\"",
-            cmd.get_program().to_string_lossy(),
-            cmd.get_args()
-                .map(|x| x.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join(" ")
-        ),
-    )];
-    let output = cmd
-        .output()
-        .map_err(|e| ClangCaptureError::FailedToRunCommand {
-            task: format!("execute clang-tidy on file {file_name}"),
-            source: e,
-        })?;
+    let cache = TidyCache::new(
+        file,
+        clang_params,
+        &build_tidy_command(file, clang_params, &fixes_path, false)?,
+        &original_content,
+    );
+    let mut logs = vec![];
+    let mut fresh = None;
+    let run = match cache.as_ref().and_then(TidyCache::load) {
+        Some(run) => {
+            logs.push((
+                log::Level::Info,
+                format!("Using cached clang-tidy results for {file_name}"),
+            ));
+            run
+        }
+        None => {
+            let (run, raw_stderr) =
+                run_tidy_command(file, clang_params, &fixes_path, cache.is_some(), &mut logs)?;
+            fresh = Some(raw_stderr);
+            run
+        }
+    };
     logs.push((
         log::Level::Debug,
         format!(
             "Output from clang-tidy:\n{}",
-            String::from_utf8_lossy(&output.stdout)
+            String::from_utf8_lossy(&run.stdout)
         ),
     ));
-    if !output.stderr.is_empty() {
+    if !run.stderr.is_empty() {
         logs.push((
             log::Level::Debug,
-            format!(
-                "clang-tidy made the following summary:\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            ),
+            format!("clang-tidy made the following summary:\n{}", run.stderr),
         ));
     }
 
     let mut notes = parse_tidy_output(
-        &output.stdout,
+        &run.stdout,
         &clang_params.database_json,
         &clang_params.repo_root,
     )?;
-    if let Some(reason) = tidy_failure(
-        output.status.success(),
-        &String::from_utf8_lossy(&output.stderr),
-        &notes,
-    ) {
+    if let Some(reason) = tidy_failure(run.success, &run.stderr, &notes) {
         logs.push((
             log::Level::Warn,
             format!(
                 "clang-tidy did not analyze {file_name}; counting it as a failed check:\n{reason}"
             ),
         ));
-        remove_file_if_exists(&fixes_path)?;
         file.tidy_advice = Some(TidyAdvice {
             failed: true,
             ..Default::default()
@@ -904,7 +965,15 @@ pub fn run_clang_tidy(
         return Ok((logs, TidyFixes::default()));
     }
 
-    let fixes = read_exported_fixes(&fixes_path)?;
+    let fixes = parse_exported_fixes(run.fixes.as_deref(), &fixes_path)?;
+    if let (Some(cache), Some(raw_stderr)) = (&cache, fresh)
+        && let Err(reason) = cache.store(&run, &raw_stderr)
+    {
+        logs.push((
+            log::Level::Debug,
+            format!("Did not cache the clang-tidy results for {file_name}: {reason}"),
+        ));
+    }
     let working_dir = std::path::absolute(&clang_params.repo_root)
         .map_err(ClangCaptureError::UnknownWorkingDirectory)?;
     let target = normalize_path(&working_dir.join(&file.name));
