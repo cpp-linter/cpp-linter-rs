@@ -887,6 +887,9 @@ pub fn run_clang_tidy(
     clang_params: &ClangParams,
 ) -> Result<(Vec<(log::Level, String)>, TidyFixes), ClangCaptureError> {
     let file_name = file.name.to_string_lossy().to_string();
+    // Taken before the file is read, so that the cache can tell if the file changed
+    // while it was checked.
+    let started = std::time::SystemTime::now();
     let repo_file_path = clang_params.repo_root.join(&file.name);
     let original_content =
         fs::read(&repo_file_path).map_err(|e| ClangCaptureError::ReadFileFailed {
@@ -929,7 +932,6 @@ pub fn run_clang_tidy(
             run
         }
         None => {
-            let started = std::time::SystemTime::now();
             let (run, raw_stderr) =
                 run_tidy_command(file, clang_params, &fixes_path, cache.is_some(), &mut logs)?;
             fresh = Some((raw_stderr, started));

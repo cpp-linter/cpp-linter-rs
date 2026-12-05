@@ -156,14 +156,31 @@ impl TidyCache {
                 })
                 .collect(),
         };
+        // Relative header paths are relative to the compilation unit's directory.
+        let mut bases = units_of(&target, &clang_params.database_json);
+        bases.push(working_dir.clone());
+
+        // Files that the compile commands read, but `-H` does not list.
+        let mut side_inputs = vec![];
         for db in databases {
             if let Some(hash) = file_hash(&db) {
                 if uses_msvc(&db, &hash) {
                     return None;
                 }
                 key.add(db.as_os_str().as_encoded_bytes());
-                key.add(hash);
+                key.add(&hash);
+                side_inputs.extend(db_side_inputs(&db, &hash));
             }
+        }
+        for base in &bases {
+            side_inputs.extend(side_inputs_of(&clang_params.extra_args, base));
+        }
+        let mut side_files = vec![];
+        side_input_files(&side_inputs, 0, &mut side_files)?;
+        for input in side_files {
+            key.add(input.as_os_str().as_encoded_bytes());
+            // An empty hash means that the file does not exist.
+            key.add(file_hash(&input).unwrap_or_default());
         }
         // The config files that apply to the checked file.
         for dir in target.ancestors().skip(1) {
@@ -175,10 +192,6 @@ impl TidyCache {
                 }
             }
         }
-
-        // Relative header paths are relative to the compilation unit's directory.
-        let mut bases = units_of(&target, &clang_params.database_json);
-        bases.push(working_dir.clone());
 
         let path = clang_params
             .repo_root
@@ -220,7 +233,7 @@ impl TidyCache {
     /// Store the results of a fresh run.
     ///
     /// `raw_stderr` is clang-tidy's stderr, including the list of opened headers.
-    /// `started` is when clang-tidy started.
+    /// `started` is a time before the checked file was read and clang-tidy started.
     pub(super) fn store(
         &self,
         run: &TidyRun,
@@ -229,25 +242,34 @@ impl TidyCache {
     ) -> Result<(), String> {
         let stdout = String::from_utf8(run.stdout.clone())
             .map_err(|_| String::from("clang-tidy's output is not UTF-8"))?;
-        // A header changed while clang-tidy ran would be stored with its new hash but
-        // the results of its old content.
+        // A file changed while clang-tidy ran would be stored with its new hash (or
+        // key) but the results of its old content.
+        let changed = |path: &Path| {
+            fs::metadata(path)
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|modified| modified >= started)
+        };
+        if changed(&self.target) {
+            return Err(String::from("the file changed while clang-tidy ran"));
+        }
         let mut headers: Vec<Header> = vec![];
         let mut seen = HashSet::new();
         for listed in listed_headers(raw_stderr) {
-            let path = self
-                .resolve(listed)
-                .ok_or_else(|| format!("could not find the header {listed}"))?;
-            if !seen.insert(fs::canonicalize(&path).unwrap_or_else(|_| path.clone())) {
-                continue;
+            let paths = self.resolve(listed);
+            if paths.is_empty() {
+                return Err(format!("could not find the header {listed}"));
             }
-            if fs::metadata(&path)
-                .and_then(|meta| meta.modified())
-                .is_ok_and(|modified| modified >= started)
-            {
-                return Err(format!("{listed} changed while clang-tidy ran"));
+            for path in paths {
+                if !seen.insert(fs::canonicalize(&path).unwrap_or_else(|_| path.clone())) {
+                    continue;
+                }
+                let hash = (!changed(&path))
+                    .then(|| file_hash(&path))
+                    .flatten()
+                    .filter(|_| !changed(&path))
+                    .ok_or_else(|| format!("{listed} changed while clang-tidy ran"))?;
+                headers.push(Header { path, hash });
             }
-            let hash = file_hash(&path).ok_or_else(|| format!("could not read {listed}"))?;
-            headers.push(Header { path, hash });
         }
         headers.extend(self.header_configs(&headers));
         let entry = Entry {
@@ -275,22 +297,30 @@ impl TidyCache {
         })
     }
 
-    /// Get the absolute path of a header listed by clang-tidy.
+    /// Get the absolute paths that a header listed by clang-tidy may be.
+    ///
+    /// A relative path may be relative to any of the compilation units' folders (when
+    /// the file has more than one unit), so every existing match is returned. Extra
+    /// matches only make the entry stricter.
     ///
     /// `..` is left for the OS to resolve: a lexical `..` is wrong after a symbolic link,
     /// eg. `/../lib/gcc/x86_64-linux-gnu/13/../../../../include` is `/usr/include` if
     /// `/lib` links to `/usr/lib`. clang lists such paths when the compiler in the
     /// compilation database has no folder (like `c++` in Meson's databases).
-    fn resolve(&self, listed: &str) -> Option<PathBuf> {
+    fn resolve(&self, listed: &str) -> Vec<PathBuf> {
         let listed = Path::new(listed);
         if listed.is_absolute() {
             let path = without_cur_dirs(listed);
-            return path.is_file().then_some(path);
+            return if path.is_file() { vec![path] } else { vec![] };
         }
-        self.bases
-            .iter()
-            .map(|base| without_cur_dirs(&base.join(listed)))
-            .find(|path| path.is_file())
+        let mut found: Vec<PathBuf> = vec![];
+        for base in &self.bases {
+            let path = without_cur_dirs(&base.join(listed));
+            if path.is_file() && !found.contains(&path) {
+                found.push(path);
+            }
+        }
+        found
     }
 
     /// The `.clang-tidy` files that could apply to the headers in the repository.
@@ -327,6 +357,165 @@ fn without_cur_dirs(path: &Path) -> PathBuf {
     path.components()
         .filter(|part| *part != Component::CurDir)
         .collect()
+}
+
+/// A file that a compile command reads, but `-H` does not list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SideInput {
+    /// A response file (`@file`) and the folder that its relative paths start from.
+    Response(PathBuf, PathBuf),
+    /// A forced include (`-include`, `-imacros` or `-include-pch`).
+    Forced(PathBuf),
+}
+
+/// Get the response files and forced includes in `args`.
+///
+/// Relative paths are resolved from `dir`, the folder that the command runs in.
+fn side_inputs_of(args: &[String], dir: &Path) -> Vec<SideInput> {
+    const FORCED: [&str; 3] = ["-include", "-imacros", "-include-pch"];
+    // `--include` is the same as `-include`.
+    let option = |opt: &str| {
+        let opt = opt
+            .strip_prefix('-')
+            .filter(|o| o.starts_with('-'))
+            .unwrap_or(opt);
+        FORCED.contains(&opt)
+    };
+    let mut found = vec![];
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if let Some(file) = arg.strip_prefix('@') {
+            found.push(SideInput::Response(dir.join(file), dir.to_path_buf()));
+            continue;
+        }
+        let forced = if option(arg) {
+            args.next().map(String::as_str)
+        } else if let Some((opt, value)) = arg.split_once('=')
+            && option(opt)
+        {
+            Some(value)
+        } else {
+            FORCED
+                .iter()
+                .find_map(|opt| arg.strip_prefix(opt))
+                .filter(|rest| !rest.is_empty() && !rest.starts_with('-'))
+        };
+        if let Some(file) = forced {
+            found.push(SideInput::Forced(dir.join(file)));
+        }
+    }
+    found
+}
+
+/// Get the side inputs of every command in a compilation database.
+///
+/// `hash` is the hash of the database's content.
+fn db_side_inputs(db: &Path, hash: &str) -> Vec<SideInput> {
+    type Seen = HashMap<(PathBuf, String), Vec<SideInput>>;
+    static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Mutex::default);
+    let id = (db.to_path_buf(), hash.to_string());
+    if let Some(found) = SEEN.lock().ok().and_then(|seen| seen.get(&id).cloned()) {
+        return found;
+    }
+    let mut found = vec![];
+    let content = fs::read_to_string(db).unwrap_or_default();
+    if db
+        .file_name()
+        .is_some_and(|name| name == "compile_flags.txt")
+    {
+        let args: Vec<String> = content.lines().map(String::from).collect();
+        let dir = db.parent().unwrap_or(Path::new(""));
+        found = side_inputs_of(&args, dir);
+    } else if let Ok(units) = serde_json::from_str::<Vec<serde_json::Value>>(&content) {
+        for unit in units {
+            let dir = Path::new(unit.get("directory").and_then(|d| d.as_str()).unwrap_or(""));
+            let args = match unit.get("arguments").and_then(|args| args.as_array()) {
+                Some(args) => args
+                    .iter()
+                    .filter_map(|arg| arg.as_str().map(String::from))
+                    .collect(),
+                None => split_command(unit.get("command").and_then(|c| c.as_str()).unwrap_or("")),
+            };
+            for input in side_inputs_of(&args, dir) {
+                if !found.contains(&input) {
+                    found.push(input);
+                }
+            }
+        }
+    }
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.insert(id, found.clone());
+    }
+    found
+}
+
+/// Get the files to add to the key for `inputs`, following nested response files.
+///
+/// Returns [`None`] if a forced include does not exist where it is named: clang would
+/// search the include path for it, so its changes could not be noticed.
+fn side_input_files(inputs: &[SideInput], depth: u8, files: &mut Vec<PathBuf>) -> Option<()> {
+    for input in inputs {
+        match input {
+            SideInput::Forced(path) => {
+                if !path.is_file() {
+                    return None;
+                }
+                files.push(path.clone());
+            }
+            SideInput::Response(path, dir) => {
+                files.push(path.clone());
+                if depth < 8
+                    && let Ok(content) = fs::read_to_string(path)
+                {
+                    let nested = side_inputs_of(&split_command(&content), dir);
+                    side_input_files(&nested, depth + 1, files)?;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+/// Split a command line into arguments, like clang does for a compilation database.
+///
+/// Quotes group words. A backslash escapes the next character, except on Windows,
+/// where it only escapes a quote (so `C:\path` stays as it is).
+fn split_command(command: &str) -> Vec<String> {
+    let mut args = vec![];
+    let mut arg = String::new();
+    let mut in_arg = false;
+    let mut quote = None;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"') | None, '\\') if !cfg!(windows) || chars.peek() == Some(&'"') => {
+                if let Some(next) = chars.next() {
+                    arg.push(next);
+                }
+                in_arg = true;
+            }
+            (Some(_), c) => arg.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                in_arg = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if in_arg {
+                    args.push(std::mem::take(&mut arg));
+                    in_arg = false;
+                }
+            }
+            (None, c) => {
+                arg.push(c);
+                in_arg = true;
+            }
+        }
+    }
+    if in_arg {
+        args.push(arg);
+    }
+    args
 }
 
 /// Remove the list of opened headers (from [`LIST_HEADERS_ARG`]) from clang-tidy's stderr.
@@ -491,7 +680,9 @@ mod test {
 
     use clang_tools_manager::RequestedVersion;
 
-    use super::{CompilationUnit, TidyCache, TidyRun, header_line, strip_header_list};
+    use super::{
+        CompilationUnit, TidyCache, TidyRun, header_line, split_command, strip_header_list,
+    };
     use crate::{
         clang_tools::{ClangTool, clang_tidy::run_clang_tidy},
         cli::ClangParams,
@@ -662,7 +853,7 @@ mod test {
         let listed = root.join("lib/gcc/13/../../../include/vector");
         assert_eq!(
             cache.resolve(&listed.to_string_lossy()),
-            Some(listed.clone())
+            vec![listed.clone()]
         );
     }
 
@@ -791,13 +982,130 @@ mod test {
         let cache = cache_for(&params, b"").unwrap();
         assert_eq!(
             cache.resolve("../demo/demo.hpp"),
-            Some(build.join("../demo/demo.hpp"))
+            vec![build.join("../demo/demo.hpp")]
         );
         assert_eq!(
             cache.resolve("demo/demo.hpp"),
-            Some(root.join("demo/demo.hpp"))
+            vec![root.join("demo/demo.hpp")]
         );
-        assert_eq!(cache.resolve("missing.hpp"), None);
+        assert!(cache.resolve("missing.hpp").is_empty());
+        // every folder's copy may be read
+        fs::write(build.join("config.h"), "").unwrap();
+        fs::write(root.join("config.h"), "").unwrap();
+        assert_eq!(
+            cache.resolve("./config.h"),
+            vec![build.join("config.h"), root.join("config.h")]
+        );
+    }
+
+    #[test]
+    fn file_changed_while_running() {
+        let tmp = crate::test_common::setup_tmp_workspace();
+        let params = make_params(tmp.path());
+        let cache = cache_for(&params, b"content").unwrap();
+        let started = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(tmp.path().join("demo/demo.cpp"), "// edited\n").unwrap();
+        let err = cache.store(&TidyRun::default(), "", started).unwrap_err();
+        assert!(err.contains("the file changed"), "{err}");
+    }
+
+    #[test]
+    fn forced_includes_and_response_files_in_key() {
+        let tmp = crate::test_common::setup_tmp_workspace();
+        let root = std::path::absolute(tmp.path()).unwrap();
+        let build = root.join("build");
+        fs::create_dir(&build).unwrap();
+        fs::write(build.join("forced.h"), "#define A 0\n").unwrap();
+        fs::write(build.join("flags.rsp"), "-DX @more.rsp").unwrap();
+        fs::write(build.join("more.rsp"), "-include forced.h").unwrap();
+        let db = build.join("compile_commands.json");
+        let entry = |command: &str| {
+            serde_json::json!([{
+                "directory": build.to_string_lossy(),
+                "command": command,
+                "file": "../demo/demo.cpp",
+            }])
+            .to_string()
+        };
+        fs::write(&db, entry("clang++ @flags.rsp -c ../demo/demo.cpp")).unwrap();
+        let params = ClangParams {
+            database: Some(build.clone()),
+            ..make_params(tmp.path())
+        };
+        let key = cache_for(&params, b"").unwrap().key;
+        // a forced include changed (found through nested response files)
+        fs::write(build.join("forced.h"), "#define A 1\n").unwrap();
+        let key2 = cache_for(&params, b"").unwrap().key;
+        assert_ne!(key2, key);
+        // a response file changed
+        fs::write(build.join("more.rsp"), "-include forced.h -DY").unwrap();
+        assert_ne!(cache_for(&params, b"").unwrap().key, key2);
+
+        // a forced include that can't be found without the include path
+        fs::write(
+            &db,
+            entry("clang++ -include not-here.h -c ../demo/demo.cpp"),
+        )
+        .unwrap();
+        assert!(cache_for(&params, b"").is_none());
+
+        // `arguments` instead of `command`, and the other spellings
+        for arg in [
+            "--include=forced.h",
+            "-includeforced.h",
+            "-imacros=forced.h",
+        ] {
+            let json = serde_json::json!([{
+                "directory": build.to_string_lossy(),
+                "arguments": ["clang++", arg, "-c", "../demo/demo.cpp"],
+                "file": "../demo/demo.cpp",
+            }]);
+            fs::write(&db, json.to_string()).unwrap();
+            let key = cache_for(&params, b"").unwrap().key;
+            fs::write(build.join("forced.h"), format!("// {arg}\n")).unwrap();
+            assert_ne!(cache_for(&params, b"").unwrap().key, key, "{arg}");
+        }
+
+        // compile_flags.txt and extra arguments
+        let params = ClangParams {
+            database: None,
+            extra_args: vec![String::from("-include"), String::from("forced.h")],
+            ..params
+        };
+        fs::remove_file(&db).unwrap();
+        fs::write(root.join("forced.h"), "").unwrap();
+        fs::write(
+            root.join("demo/compile_flags.txt"),
+            "-include-pch\n../pch.h\n",
+        )
+        .unwrap();
+        assert!(cache_for(&params, b"").is_none());
+        fs::write(root.join("pch.h"), "").unwrap();
+        let key = cache_for(&params, b"").unwrap().key;
+        fs::write(root.join("forced.h"), "// changed\n").unwrap();
+        assert_ne!(cache_for(&params, b"").unwrap().key, key);
+    }
+
+    #[test]
+    fn split_commands() {
+        let expected: &[&str] = if cfg!(windows) {
+            &["cc", "-DA=b c", "d e", "f\\", "g", "@x.rsp"]
+        } else {
+            &["cc", "-DA=b c", "d e", "f g", "@x.rsp"]
+        };
+        assert_eq!(
+            split_command(r#"cc -DA="b c" 'd e' f\ g  @x.rsp"#),
+            expected
+        );
+        assert_eq!(split_command(r#"a "q\"q""#), ["a", r#"q"q"#]);
+        if cfg!(windows) {
+            assert_eq!(
+                split_command(r"-include C:\x\f.h"),
+                ["-include", r"C:\x\f.h"]
+            );
+        }
+        assert!(split_command("  ").is_empty());
     }
 
     #[test]
