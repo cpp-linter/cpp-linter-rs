@@ -231,7 +231,23 @@ fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
                 && name
                     .checked_sub(1)
                     .is_none_or(|before| may_precede_ctor_name(&tokens[before], content))
+                && !is_in_case_label(tokens, content, name)
         })
+}
+
+/// Is the token at `index` in the value of a `case` label (eg. `F` in `case F(1):`)?
+///
+/// That `:` ends the label, so it must stay even if a fix deletes the statement after it.
+fn is_in_case_label(tokens: &[Token], content: &[u8], index: usize) -> bool {
+    let mut first = index;
+    while let Some(prev) = first.checked_sub(1) {
+        match tokens[prev].kind {
+            Kind::Semi | Kind::LBrace | Kind::RBrace | Kind::Colon => break,
+            Kind::Other if content[tokens[prev].span.clone()].starts_with(b"#") => break,
+            _ => first = prev,
+        }
+    }
+    tokens[first].kind == Kind::Word && &content[tokens[first].span.clone()] == b"case"
 }
 
 /// Can `token` come right before a constructor's name?
@@ -500,6 +516,9 @@ mod test {
             ("noexcept : [a], {}", "noexcept : , {}"),
             ("x : [a], {}", "x : , {}"),
             ("x, f(1) : [a], {}", "x, f(1) : , {}"),
+            ("case F(1):[ x = 1;] {}", "case F(1): {}"),
+            ("{ case ns::F(1):[ x = 1;] {} }", "{ case ns::F(1): {} }"),
+            ("case 0: case F(1):[ x = 1;] {}", "case 0: case F(1): {}"),
             // these `,` are not in a constructor's initializer list
             ("x; a, [b] {}", "x; a,  {}"),
             ("a, [b] {}", "a,  {}"),
