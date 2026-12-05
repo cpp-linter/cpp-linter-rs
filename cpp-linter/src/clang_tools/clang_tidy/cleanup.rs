@@ -165,10 +165,16 @@ fn touches_fix(edits: &[Range<usize>], start: usize, end: usize) -> bool {
 }
 
 /// Find the `(` that matches the `)` at `index`.
+///
+/// Balanced braces in between are skipped (eg. `int{0}` in `T(int x = int{0})`).
 fn matching_open_paren(tokens: &[Token], index: usize) -> Option<usize> {
     let mut depth = 0usize;
+    let mut braces = 0usize;
     for i in (0..=index).rev() {
         match tokens[i].kind {
+            Kind::RBrace => braces += 1,
+            Kind::LBrace => braces = braces.checked_sub(1)?,
+            _ if braces > 0 => {}
             Kind::RParen => depth += 1,
             Kind::LParen => {
                 depth -= 1;
@@ -176,7 +182,7 @@ fn matching_open_paren(tokens: &[Token], index: usize) -> Option<usize> {
                     return Some(i);
                 }
             }
-            Kind::Semi | Kind::LBrace | Kind::RBrace => return None,
+            Kind::Semi => return None,
             _ => {}
         }
     }
@@ -195,6 +201,13 @@ fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
         tokens[i].kind == Kind::Word && &content[tokens[i].span.clone()] == word
     };
     let mut prev = index - 1;
+    // a function-try-block, eg. `T() try : a() {} catch (...) {}`
+    if is_word(prev, b"try") {
+        let Some(p) = prev.checked_sub(1) else {
+            return false;
+        };
+        prev = p;
+    }
     if is_word(prev, b"noexcept") {
         let Some(p) = prev.checked_sub(1) else {
             return false;
@@ -239,15 +252,20 @@ fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
 ///
 /// That `:` ends the label, so it must stay even if a fix deletes the statement after it.
 fn is_in_case_label(tokens: &[Token], content: &[u8], index: usize) -> bool {
-    let mut first = index;
-    while let Some(prev) = first.checked_sub(1) {
-        match tokens[prev].kind {
-            Kind::Semi | Kind::LBrace | Kind::RBrace | Kind::Colon => break,
-            Kind::Other if content[tokens[prev].span.clone()].starts_with(b"#") => break,
-            _ => first = prev,
+    // the `:` of conditional expressions (`c ? a : b`) between `case` and `index`
+    let mut open_colons = 0usize;
+    for token in tokens[..index].iter().rev() {
+        let text = &content[token.span.clone()];
+        match token.kind {
+            Kind::Semi | Kind::LBrace | Kind::RBrace => return false,
+            Kind::Colon => open_colons += 1,
+            Kind::Other if text == b"?" => open_colons = open_colons.saturating_sub(1),
+            Kind::Other if text.starts_with(b"#") => return false,
+            Kind::Word if text == b"case" => return open_colons == 0,
+            _ => {}
         }
     }
-    tokens[first].kind == Kind::Word && &content[tokens[first].span.clone()] == b"case"
+    false
 }
 
 /// Can `token` come right before a constructor's name?
@@ -470,6 +488,20 @@ mod test {
             "T() noexcept(sizeof(int) > 2) : a(0)  {}"
         );
         assert_eq!(
+            clean("T() try : [s()] {} catch (...) {}"),
+            "T() try   {} catch (...) {}"
+        );
+        assert_eq!(
+            clean("T(int x = int{0}) : [s()] {}"),
+            "T(int x = int{0})   {}"
+        );
+        assert_eq!(
+            clean("T() noexcept(noexcept(int{})) : [s()] {}"),
+            "T() noexcept(noexcept(int{}))   {}"
+        );
+        // a `try` block is not a constructor
+        assert_eq!(clean("try { f(); } [x];"), "try { f(); } ;");
+        assert_eq!(
             clean("T(const T&) : [x(1)]= default;"),
             "T(const T&)  = default;"
         );
@@ -519,6 +551,14 @@ mod test {
             ("case F(1):[ x = 1;] {}", "case F(1): {}"),
             ("{ case ns::F(1):[ x = 1;] {} }", "{ case ns::F(1): {} }"),
             ("case 0: case F(1):[ x = 1;] {}", "case 0: case F(1): {}"),
+            (
+                "case A ? F(0) : F(1):[ x = 1;] {}",
+                "case A ? F(0) : F(1): {}",
+            ),
+            (
+                "case 0: x = c ? 1 : 2; T() : [a()] {}",
+                "case 0: x = c ? 1 : 2; T()   {}",
+            ),
             // these `,` are not in a constructor's initializer list
             ("x; a, [b] {}", "x; a,  {}"),
             ("a, [b] {}", "a,  {}"),

@@ -384,6 +384,30 @@ pub fn apply_other_file_fixes(
             }
         }
     }
+    // a line is no longer fixed if only the fixes that are not applied changed it
+    // (before the notes of accepted fixes from other files are merged)
+    for (index, fixes) in tidy_fixes {
+        let Some(ids) = dropped.get(index) else {
+            continue;
+        };
+        let mut file = files[*index]
+            .lock()
+            .map_err(|_| ClangCaptureError::MutexPoisoned)?;
+        let Some(advice) = file.tidy_advice.as_mut() else {
+            continue;
+        };
+        for note in &mut advice.notes {
+            let credits = fixes
+                .fixed
+                .iter()
+                .filter(|f| f.is_about(note))
+                .collect::<Vec<_>>();
+            note.fixed_lines.retain(|line| {
+                let mut credits = credits.iter().filter(|f| f.line == *line).peekable();
+                credits.peek().is_none() || credits.any(|f| !ids.contains(&f.id))
+            });
+        }
+    }
     // patch the files that get fixes from other files, and the files that lose a fix
     let mut indices = pending.keys().copied().collect::<Vec<_>>();
     indices.extend(dropped.iter().filter_map(|(index, ids)| {
@@ -410,29 +434,6 @@ pub fn apply_other_file_fixes(
         let advice = file.tidy_advice.get_or_insert_with(TidyAdvice::default);
         for note in notes {
             merge_note(&mut advice.notes, note, &name);
-        }
-    }
-    // a line is no longer fixed if only the fixes that are not applied changed it
-    for (index, fixes) in tidy_fixes {
-        let Some(ids) = dropped.get(index) else {
-            continue;
-        };
-        let mut file = files[*index]
-            .lock()
-            .map_err(|_| ClangCaptureError::MutexPoisoned)?;
-        let Some(advice) = file.tidy_advice.as_mut() else {
-            continue;
-        };
-        for note in &mut advice.notes {
-            let credits = fixes
-                .fixed
-                .iter()
-                .filter(|f| f.is_about(note))
-                .collect::<Vec<_>>();
-            note.fixed_lines.retain(|line| {
-                let mut credits = credits.iter().filter(|f| f.line == *line).peekable();
-                credits.peek().is_none() || credits.any(|f| !ids.contains(&f.id))
-            });
         }
     }
     Ok(())

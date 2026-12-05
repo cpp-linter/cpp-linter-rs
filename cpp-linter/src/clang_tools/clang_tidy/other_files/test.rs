@@ -820,3 +820,58 @@ fn overlapping_replacements() {
         assert_eq!(super::overlaps(&b, &a), expected, "{b:?}");
     }
 }
+
+/// A line stays fixed if another file's accepted fix changes it, even though the
+/// analyzed file's own fix for it is not applied.
+#[test]
+fn accepted_fix_keeps_fixed_line() {
+    let tmp = workspace();
+    let clang_params = ClangParams {
+        repo_root: tmp.path().to_path_buf(),
+        gen_patch: true,
+        ..Default::default()
+    };
+    // a diagnostic about the header, found by analyzing the header and the source
+    let header_note = TidyNotification {
+        filename: "fix.h".to_string(),
+        fixed_lines: vec![2],
+        ..source_note()
+    };
+    let mut header = FileObj::new(PathBuf::from("fix.h"));
+    header.tidy_advice = Some(TidyAdvice {
+        notes: vec![header_note.clone()],
+        ..Default::default()
+    });
+    let files = as_files(vec![FileObj::new(PathBuf::from("fix.cpp")), header]);
+    // the header's own fix also changes a file that is not analyzed
+    let mut elsewhere = header_fix(tmp.path());
+    elsewhere.path = tmp.path().join("other.h");
+    let header_fixes = TidyFixes {
+        own: vec![(0, header_fix(tmp.path()).replacement)],
+        others: vec![elsewhere],
+        fixed: vec![FixedLine::new(0, &header_note, 2)],
+    };
+    // the source's fix for the header is accepted
+    let mut fix = header_fix(tmp.path());
+    fix.note = Some(TidyNotification {
+        fixed_lines: vec![],
+        ..header_note
+    });
+    let source_fixes = TidyFixes {
+        others: vec![fix],
+        ..Default::default()
+    };
+    let mut logs = vec![vec![], vec![]];
+    apply_other_file_fixes(
+        &files,
+        &[(0, source_fixes), (1, header_fixes)],
+        &clang_params,
+        &mut logs,
+    )
+    .unwrap();
+    assert_eq!(
+        patched(&files[1]).unwrap(),
+        "#pragma once\nvoid set(const int *p);\n"
+    );
+    assert_eq!(header_notes(&files[1])[0].fixed_lines, vec![2]);
+}

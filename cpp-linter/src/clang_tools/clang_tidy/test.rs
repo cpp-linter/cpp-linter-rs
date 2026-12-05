@@ -1207,6 +1207,13 @@ fn fixes_match_clang_tidy_fix() {
             "-*,readability-redundant-member-init",
         ),
         (
+            "ctor.cpp",
+            "struct S {\n  S();\n};\nstruct T {\n  T() try : s() {} catch (...) {}\n  \
+            T(int x) noexcept(noexcept(int{})) : s() {}\n  T(int x, int y = int{0}) : s() {}\n  \
+            S s;\n};\n",
+            "-*,readability-redundant-member-init",
+        ),
+        (
             "assert.cpp",
             "static_assert(sizeof(int) >= 4, \"\");\n",
             "-*,modernize-unary-static-assert",
