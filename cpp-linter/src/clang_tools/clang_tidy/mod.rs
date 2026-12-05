@@ -904,7 +904,10 @@ pub fn run_clang_tidy(
     let mut fixes_path = std::path::absolute(&cache_patch_path)
         .map_err(ClangCaptureError::UnknownWorkingDirectory)?
         .into_os_string();
-    fixes_path.push(".fixes.yml");
+    // Another cpp-linter process may check the same file at the same time (eg. a git hook
+    // and an editor); a shared fixes file would let one process read (and remove) the
+    // other's fixes, and the cache would keep the wrong result.
+    fixes_path.push(format!(".{}.fixes.yml", std::process::id()));
     let fixes_path = PathBuf::from(fixes_path);
     // Don't let a stale file from a previous run get used.
     remove_file_if_exists(&fixes_path)?;
@@ -926,9 +929,10 @@ pub fn run_clang_tidy(
             run
         }
         None => {
+            let started = std::time::SystemTime::now();
             let (run, raw_stderr) =
                 run_tidy_command(file, clang_params, &fixes_path, cache.is_some(), &mut logs)?;
-            fresh = Some(raw_stderr);
+            fresh = Some((raw_stderr, started));
             run
         }
     };
@@ -966,8 +970,14 @@ pub fn run_clang_tidy(
     }
 
     let fixes = parse_exported_fixes(run.fixes.as_deref(), &fixes_path)?;
-    if let (Some(cache), Some(raw_stderr)) = (&cache, fresh)
-        && let Err(reason) = cache.store(&run, &raw_stderr)
+    // A missing file (eg. a header that is not generated yet) is not in the list of
+    // opened headers, so these results could not be checked later.
+    let missing_file = notes.iter().any(|note| {
+        note.diagnostic == "clang-diagnostic-error" && note.rationale.ends_with("not found")
+    });
+    if let (Some(cache), Some((raw_stderr, started))) = (&cache, fresh)
+        && !missing_file
+        && let Err(reason) = cache.store(&run, &raw_stderr, started)
     {
         logs.push((
             log::Level::Debug,

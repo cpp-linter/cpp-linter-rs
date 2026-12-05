@@ -21,9 +21,9 @@
 //! changes to environment variables, do not invalidate an entry.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
     sync::{LazyLock, Mutex},
     time::SystemTime,
@@ -84,6 +84,8 @@ pub(super) struct TidyCache {
     key: String,
     /// The folders that relative header paths may be relative to.
     bases: Vec<PathBuf>,
+    /// The absolute path of the checked file.
+    target: PathBuf,
 }
 
 impl TidyCache {
@@ -190,6 +192,7 @@ impl TidyCache {
             path,
             key: key.finish(),
             bases,
+            target,
         })
     }
 
@@ -201,7 +204,8 @@ impl TidyCache {
             return None;
         }
         for header in &entry.headers {
-            if file_hash(&header.path)? != header.hash {
+            // An empty hash means that the file did not exist.
+            if file_hash(&header.path).unwrap_or_default() != header.hash {
                 return None;
             }
         }
@@ -216,20 +220,36 @@ impl TidyCache {
     /// Store the results of a fresh run.
     ///
     /// `raw_stderr` is clang-tidy's stderr, including the list of opened headers.
-    pub(super) fn store(&self, run: &TidyRun, raw_stderr: &str) -> Result<(), String> {
+    /// `started` is when clang-tidy started.
+    pub(super) fn store(
+        &self,
+        run: &TidyRun,
+        raw_stderr: &str,
+        started: SystemTime,
+    ) -> Result<(), String> {
         let stdout = String::from_utf8(run.stdout.clone())
             .map_err(|_| String::from("clang-tidy's output is not UTF-8"))?;
+        // A header changed while clang-tidy ran would be stored with its new hash but
+        // the results of its old content.
         let mut headers: Vec<Header> = vec![];
+        let mut seen = HashSet::new();
         for listed in listed_headers(raw_stderr) {
             let path = self
                 .resolve(listed)
                 .ok_or_else(|| format!("could not find the header {listed}"))?;
-            if headers.iter().any(|h| h.path == path) {
+            if !seen.insert(fs::canonicalize(&path).unwrap_or_else(|_| path.clone())) {
                 continue;
+            }
+            if fs::metadata(&path)
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|modified| modified >= started)
+            {
+                return Err(format!("{listed} changed while clang-tidy ran"));
             }
             let hash = file_hash(&path).ok_or_else(|| format!("could not read {listed}"))?;
             headers.push(Header { path, hash });
         }
+        headers.extend(self.header_configs(&headers));
         let entry = Entry {
             format: FORMAT,
             key: self.key.clone(),
@@ -256,16 +276,57 @@ impl TidyCache {
     }
 
     /// Get the absolute path of a header listed by clang-tidy.
+    ///
+    /// `..` is left for the OS to resolve: a lexical `..` is wrong after a symbolic link,
+    /// eg. `/../lib/gcc/x86_64-linux-gnu/13/../../../../include` is `/usr/include` if
+    /// `/lib` links to `/usr/lib`. clang lists such paths when the compiler in the
+    /// compilation database has no folder (like `c++` in Meson's databases).
     fn resolve(&self, listed: &str) -> Option<PathBuf> {
         let listed = Path::new(listed);
         if listed.is_absolute() {
-            return Some(normalize_path(listed));
+            let path = without_cur_dirs(listed);
+            return path.is_file().then_some(path);
         }
         self.bases
             .iter()
-            .map(|base| normalize_path(&base.join(listed)))
+            .map(|base| without_cur_dirs(&base.join(listed)))
             .find(|path| path.is_file())
     }
+
+    /// The `.clang-tidy` files that could apply to the headers in the repository.
+    ///
+    /// Some checks (eg. readability-identifier-naming) use the configuration of the
+    /// header's folder for code in that header. Missing files are listed with an empty
+    /// hash, so that adding one later is noticed. The folders that contain the checked
+    /// file are left out, since their configuration is in the key.
+    fn header_configs(&self, headers: &[Header]) -> Vec<Header> {
+        let Some(working_dir) = self.bases.last() else {
+            return vec![];
+        };
+        let mut seen = HashSet::new();
+        let mut configs = vec![];
+        for header in headers {
+            if !header.path.starts_with(working_dir) {
+                continue;
+            }
+            for dir in header.path.ancestors().skip(1) {
+                if self.target.starts_with(dir) || !seen.insert(dir.to_path_buf()) {
+                    break;
+                }
+                let path = dir.join(".clang-tidy");
+                let hash = file_hash(&path).unwrap_or_default();
+                configs.push(Header { path, hash });
+            }
+        }
+        configs
+    }
+}
+
+/// Remove the `.` components of a path (but not `..`, see [`TidyCache::resolve`]).
+fn without_cur_dirs(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|part| *part != Component::CurDir)
+        .collect()
 }
 
 /// Remove the list of opened headers (from [`LIST_HEADERS_ARG`]) from clang-tidy's stderr.
@@ -304,6 +365,17 @@ fn units_of(target: &Path, database_json: &Option<Vec<CompilationUnit>>) -> Vec<
         let dir = PathBuf::from(&unit.directory);
         if normalize_path(&dir.join(&unit.file)) == target && !dirs.contains(&dir) {
             dirs.push(dir);
+        }
+    }
+    if dirs.is_empty() {
+        // clang-tidy borrows the command of a similar unit for a file that is not in the
+        // database (eg. a header), and runs it in that unit's folder. That folder is
+        // only known for sure if every unit uses the same one.
+        let mut all = units.iter().map(|unit| PathBuf::from(&unit.directory));
+        if let Some(first) = all.next()
+            && all.all(|dir| dir == first)
+        {
+            dirs.push(first);
         }
     }
     dirs
@@ -414,6 +486,7 @@ mod test {
         process::Command,
         str::FromStr,
         sync::Mutex,
+        time::{Duration, SystemTime},
     };
 
     use clang_tools_manager::RequestedVersion;
@@ -457,6 +530,11 @@ mod test {
         let notes = format!("{:?}", file.tidy_advice.as_ref().unwrap().notes);
         let patched = fs::read(file.patched_path.as_ref().unwrap()).unwrap();
         (logs, notes, patched)
+    }
+
+    /// A start time after every file was written.
+    fn later() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(3600)
     }
 
     fn cache_for(params: &ClangParams, content: &[u8]) -> Option<TidyCache> {
@@ -511,6 +589,84 @@ mod test {
     }
 
     #[test]
+    fn missing_header_not_cached() {
+        let tmp = crate::test_common::setup_tmp_workspace();
+        let params = make_params(tmp.path());
+        fs::write(
+            tmp.path().join("demo/demo.cpp"),
+            "#include \"generated.h\"\nint main() { for (;;) break; }\n",
+        )
+        .unwrap();
+        let (logs, notes, _) = run(&params);
+        assert!(notes.contains("clang-diagnostic-error"), "{notes}");
+        let (logs2, ..) = run(&params);
+        assert!(logs2.contains("Running \""), "{logs}\n{logs2}");
+        // the header is generated: the results change
+        fs::write(tmp.path().join("demo/generated.h"), "#pragma once\n").unwrap();
+        let (_, notes, _) = run(&params);
+        assert!(!notes.contains("clang-diagnostic-error"), "{notes}");
+        assert!(notes.contains("readability-braces-around-statements"));
+    }
+
+    #[test]
+    fn header_changed_while_running() {
+        let tmp = crate::test_common::setup_tmp_workspace();
+        let params = make_params(tmp.path());
+        let header = tmp.path().join("demo/demo.hpp");
+        let cache = cache_for(&params, b"content").unwrap();
+        let started = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&header, "// edited\n").unwrap();
+        let stderr = format!(". {}\n", header.display());
+        let err = cache
+            .store(&TidyRun::default(), &stderr, started)
+            .unwrap_err();
+        assert!(err.contains("changed while clang-tidy ran"), "{err}");
+        cache.store(&TidyRun::default(), &stderr, later()).unwrap();
+        assert!(cache.load().is_some());
+    }
+
+    #[test]
+    fn config_of_header_folder() {
+        let tmp = crate::test_common::setup_tmp_workspace();
+        let params = make_params(tmp.path());
+        let inc = std::path::absolute(tmp.path()).unwrap().join("inc");
+        fs::create_dir(&inc).unwrap();
+        fs::write(inc.join("h.hpp"), "#pragma once\n").unwrap();
+        let cache = cache_for(&params, b"content").unwrap();
+        let stderr = format!(". {}\n", inc.join("h.hpp").display());
+        cache.store(&TidyRun::default(), &stderr, later()).unwrap();
+        assert!(cache.load().is_some());
+        // a new config file for the header's folder
+        fs::write(inc.join(".clang-tidy"), "Checks: '-*'\n").unwrap();
+        assert!(cache.load().is_none());
+        cache.store(&TidyRun::default(), &stderr, later()).unwrap();
+        assert!(cache.load().is_some());
+        // the config file changed
+        fs::write(inc.join(".clang-tidy"), "Checks: '*'\n").unwrap();
+        assert!(cache.load().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dot_dot_after_symlink() {
+        // like `/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/vector`
+        // where `/lib` links to `/usr/lib`
+        let tmp = crate::test_common::setup_tmp_workspace();
+        let root = std::path::absolute(tmp.path()).unwrap();
+        fs::create_dir_all(root.join("usr/lib/gcc/13")).unwrap();
+        fs::create_dir_all(root.join("usr/include")).unwrap();
+        fs::write(root.join("usr/include/vector"), "").unwrap();
+        std::os::unix::fs::symlink(root.join("usr/lib"), root.join("lib")).unwrap();
+        let cache = cache_for(&make_params(tmp.path()), b"content").unwrap();
+        let listed = root.join("lib/gcc/13/../../../include/vector");
+        assert_eq!(
+            cache.resolve(&listed.to_string_lossy()),
+            Some(listed.clone())
+        );
+    }
+
+    #[test]
     fn invalid_entries_are_not_used() {
         let tmp = crate::test_common::setup_tmp_workspace();
         let params = make_params(tmp.path());
@@ -531,7 +687,7 @@ mod test {
         assert_eq!(cache.load(), None);
 
         let stderr = format!(". {}\n.. ./demo/demo.hpp\nsummary\n", header.display());
-        cache.store(&tidy_run, &stderr).unwrap();
+        cache.store(&tidy_run, &stderr, later()).unwrap();
         assert_eq!(cache.load(), Some(tidy_run.clone()));
         let json = fs::read_to_string(&cache.path).unwrap();
         // the same header listed twice (absolute and relative) is stored once
@@ -558,14 +714,21 @@ mod test {
             stdout: vec![0xff],
             ..Default::default()
         };
-        assert!(cache.store(&tidy_run, "").unwrap_err().contains("UTF-8"));
+        assert!(
+            cache
+                .store(&tidy_run, "", later())
+                .unwrap_err()
+                .contains("UTF-8")
+        );
         tidy_run.stdout.clear();
-        let err = cache.store(&tidy_run, ". missing.h\n").unwrap_err();
+        let err = cache
+            .store(&tidy_run, ". missing.h\n", later())
+            .unwrap_err();
         assert!(err.contains("missing.h"));
         assert!(!cache.path.exists());
         // the entry can't replace a folder
         fs::create_dir_all(cache.path.join("sub")).unwrap();
-        assert!(cache.store(&tidy_run, "").is_err());
+        assert!(cache.store(&tidy_run, "", later()).is_err());
         assert_eq!(
             fs::read_dir(cache.path.parent().unwrap()).unwrap().count(),
             1
@@ -573,7 +736,7 @@ mod test {
         // the cache folder can't be made
         fs::remove_dir_all(tmp.path().join(ClangParams::CACHE_DIR)).unwrap();
         fs::write(tmp.path().join(ClangParams::CACHE_DIR), "").unwrap();
-        assert!(cache.store(&tidy_run, "").is_err());
+        assert!(cache.store(&tidy_run, "", later()).is_err());
     }
 
     #[test]
@@ -613,9 +776,22 @@ mod test {
         };
         let cache = cache_for(&params, b"").unwrap();
         assert_eq!(cache.bases, vec![build.clone(), root.clone()]);
+        // a file that is not in the database (eg. a header) borrows a unit's command
+        let header = FileObj::new(PathBuf::from("demo/demo.hpp"));
+        let cmd = Command::new(params.clang_tidy_command.as_ref().unwrap());
+        let cache = TidyCache::new(&header, &params, &cmd, b"").unwrap();
+        assert_eq!(cache.bases, vec![build.clone(), root.clone()]);
+        // unless the units use different folders
+        let mut two_dirs = params.clone();
+        if let Some(units) = two_dirs.database_json.as_mut() {
+            units[1].directory = root.to_string_lossy().to_string();
+        }
+        let cache = TidyCache::new(&header, &two_dirs, &cmd, b"").unwrap();
+        assert_eq!(cache.bases, vec![root.clone()]);
+        let cache = cache_for(&params, b"").unwrap();
         assert_eq!(
             cache.resolve("../demo/demo.hpp"),
-            Some(root.join("demo/demo.hpp"))
+            Some(build.join("../demo/demo.hpp"))
         );
         assert_eq!(
             cache.resolve("demo/demo.hpp"),
