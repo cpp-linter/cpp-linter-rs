@@ -192,7 +192,8 @@ fn matching_open_paren(tokens: &[Token], index: usize) -> Option<usize> {
 /// Is the token at `index` the `:` that starts a constructor's initializer list?
 ///
 /// That is, a `:` after the `)` that closes a function's parameters,
-/// or after a `noexcept` (or `noexcept(...)`) that follows them.
+/// or after a `noexcept` (or `noexcept(...)`, `throw(...)`) or a `requires` clause
+/// that follows them.
 fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
     if tokens[index].kind != Kind::Colon || index == 0 {
         return false;
@@ -208,6 +209,25 @@ fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
         };
         prev = p;
     }
+    // a `requires` clause, eg. `T() requires (N > 0) : a() {}` or `T() requires C<U> : a() {}`
+    if tokens[prev].kind == Kind::RParen
+        && let Some(open) = matching_open_paren(tokens, prev)
+        && open >= 2
+        && is_word(open - 1, b"requires")
+    {
+        prev = open - 2;
+    } else if tokens[prev].kind != Kind::RParen
+        && let Some(clause) = (0..prev).rev().find(|i| {
+            matches!(
+                tokens[*i].kind,
+                Kind::RParen | Kind::Semi | Kind::LBrace | Kind::RBrace | Kind::Colon
+            ) || is_word(*i, b"requires")
+        })
+        && clause >= 1
+        && is_word(clause, b"requires")
+    {
+        prev = clause - 1;
+    }
     if is_word(prev, b"noexcept") {
         let Some(p) = prev.checked_sub(1) else {
             return false;
@@ -216,7 +236,7 @@ fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
     } else if tokens[prev].kind == Kind::RParen
         && let Some(open) = matching_open_paren(tokens, prev)
         && open >= 2
-        && is_word(open - 1, b"noexcept")
+        && (is_word(open - 1, b"noexcept") || is_word(open - 1, b"throw"))
     {
         prev = open - 2;
     }
@@ -243,9 +263,22 @@ fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
                 )
                 && name
                     .checked_sub(1)
-                    .is_none_or(|before| may_precede_ctor_name(&tokens[before], content))
+                    .is_none_or(|before| may_precede_ctor_name(tokens, content, before))
                 && !is_in_case_label(tokens, content, name)
+                && !is_in_conditional(tokens, content, name)
         })
+}
+
+/// Is the token at `index` in a conditional expression's branch
+/// (eg. `g` in `c ? p->g() : 0` or `string` in `c ? std::string() : s`)?
+///
+/// Looks back to the start of the statement for a `?`.
+fn is_in_conditional(tokens: &[Token], content: &[u8], index: usize) -> bool {
+    tokens[..index]
+        .iter()
+        .rev()
+        .take_while(|t| !matches!(t.kind, Kind::Semi | Kind::LBrace | Kind::RBrace))
+        .any(|t| t.kind == Kind::Other && &content[t.span.clone()] == b"?")
 }
 
 /// Is the token at `index` in the value of a `case` label (eg. `F` in `case F(1):`)?
@@ -268,16 +301,37 @@ fn is_in_case_label(tokens: &[Token], content: &[u8], index: usize) -> bool {
     false
 }
 
-/// Can `token` come right before a constructor's name?
+/// Can the token at `index` come right before a constructor's name?
 ///
 /// This tells `S(int x) : a(x)` apart from the `:` in `c ? f(1) : g(2)`.
-fn may_precede_ctor_name(token: &Token, content: &[u8]) -> bool {
+fn may_precede_ctor_name(tokens: &[Token], content: &[u8], index: usize) -> bool {
+    let token = &tokens[index];
     match token.kind {
         Kind::Semi | Kind::LBrace | Kind::RBrace | Kind::Colon | Kind::Word => true,
         Kind::Other => {
             let text = &content[token.span.clone()];
             matches!(text, b"::" | b">" | b">>" | b"]") || text.starts_with(b"#")
         }
+        // a specifier with arguments, eg. `explicit(true) S()` or `__attribute__((cold)) S()`
+        // (not a cast, as in `c ? (int) f(1) : g(2)`)
+        Kind::RParen => matching_open_paren(tokens, index)
+            .and_then(|open| open.checked_sub(1))
+            .is_some_and(|word| {
+                tokens[word].kind == Kind::Word
+                    && !matches!(
+                        &content[tokens[word].span.clone()],
+                        b"if"
+                            | b"while"
+                            | b"for"
+                            | b"switch"
+                            | b"return"
+                            | b"case"
+                            | b"new"
+                            | b"sizeof"
+                            | b"alignof"
+                            | b"decltype"
+                    )
+            }),
         _ => false,
     }
 }
@@ -501,6 +555,32 @@ mod test {
         );
         // a `try` block is not a constructor
         assert_eq!(clean("try { f(); } [x];"), "try { f(); } ;");
+        // specifiers before the name, and after the parameters
+        assert_eq!(clean("T() throw() : [a(0)] {}"), "T() throw()   {}");
+        assert_eq!(
+            clean("explicit(true) T(int) : [a(0)] {}"),
+            "explicit(true) T(int)   {}"
+        );
+        assert_eq!(
+            clean("__attribute__((cold)) T() : [a(0)] {}"),
+            "__attribute__((cold)) T()   {}"
+        );
+        assert_eq!(
+            clean("T(Mutex* mu) LOCK_FUNCTION(mu) : [a(0)] {}"),
+            "T(Mutex* mu) LOCK_FUNCTION(mu)   {}"
+        );
+        assert_eq!(
+            clean("T() requires (N > 0) : [a(0)] {}"),
+            "T() requires (N > 0)   {}"
+        );
+        assert_eq!(
+            clean("T() requires C<U> : a(0), [b(0)] {}"),
+            "T() requires C<U> : a(0)  {}"
+        );
+        assert_eq!(
+            clean("template <class U> requires C<U> T(U) : [a(0)] {}"),
+            "template <class U> requires C<U> T(U)   {}"
+        );
         assert_eq!(
             clean("T(const T&) : [x(1)]= default;"),
             "T(const T&)  = default;"
@@ -548,6 +628,16 @@ mod test {
             ("noexcept : [a], {}", "noexcept : , {}"),
             ("x : [a], {}", "x : , {}"),
             ("x, f(1) : [a], {}", "x, f(1) : , {}"),
+            ("c ? (int) f(1) : [a], {}", "c ? (int) f(1) : , {}"),
+            ("if (c) f(1) : [a], {}", "if (c) f(1) : , {}"),
+            ("c ? new (p) T(1) : [a], {}", "c ? new (p) T(1) : , {}"),
+            ("x = c ? p->f() : [a], {}", "x = c ? p->f() : , {}"),
+            (
+                "x = c ? std::string() : [a], {}",
+                "x = c ? std::string() : , {}",
+            ),
+            ("f(c ? p->g() : 0, [a]{1});", "f(c ? p->g() : 0, {1});"),
+            ("x requires : [a], {}", "x requires : , {}"),
             ("case F(1):[ x = 1;] {}", "case F(1): {}"),
             ("{ case ns::F(1):[ x = 1;] {} }", "{ case ns::F(1): {} }"),
             ("case 0: case F(1):[ x = 1;] {}", "case 0: case F(1): {}"),
