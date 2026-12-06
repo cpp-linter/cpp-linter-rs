@@ -115,12 +115,14 @@ export def run-hyperfine [
     rust_bin: string, # path to rust binary of cpp-linter (v2.x)
     prev_rust_bin?: string, # path to previous commit's release build of rust binary (v2.x)
 ] {
+    # `--prepare` empties the clang-tidy result cache, so every run measures clang-tidy.
     mut hyperfine_args = [
         --shell none
         --output pipe
         --export-json ../benchmark.json
         --export-markdown ../benchmark.md
         --warmup 1
+        --prepare "rm -rf .cpp-linter-cache/tidy"
         --style color
         --runs
     ]

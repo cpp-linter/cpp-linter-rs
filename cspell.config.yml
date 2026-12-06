@@ -145,6 +145,7 @@ words:
   - venv
   - Werror
   - winget
+  - Xclang
   - Xianpeng
   - yarnrc
   - zigbuild

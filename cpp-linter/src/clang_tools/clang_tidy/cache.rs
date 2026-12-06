@@ -17,8 +17,9 @@
 //! The cache is skipped (but clang-tidy still runs) when the clang-tidy version is
 //! unknown or the compilation database uses the MSVC driver (which has no `-H`).
 //!
-//! Known limits: a new header that shadows another one in the include path, and
-//! changes to environment variables, do not invalidate an entry.
+//! Known limits: a new header that shadows another one in the include path (or that
+//! `__has_include` looked for), and changes to environment variables, do not
+//! invalidate an entry.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -382,7 +383,9 @@ fn side_inputs_of(args: &[String], dir: &Path) -> Vec<SideInput> {
         FORCED.contains(&opt)
     };
     let mut found = vec![];
-    let mut args = args.iter();
+    // `-Xclang` passes the next argument to the compiler itself. CMake uses it for
+    // precompiled headers: `-Xclang -include-pch -Xclang <file> -Xclang -include ...`.
+    let mut args = args.iter().filter(|arg| *arg != "-Xclang");
     while let Some(arg) = args.next() {
         if let Some(file) = arg.strip_prefix('@') {
             found.push(SideInput::Response(dir.join(file), dir.to_path_buf()));
@@ -1051,14 +1054,20 @@ mod test {
         assert!(cache_for(&params, b"").is_none());
 
         // `arguments` instead of `command`, and the other spellings
-        for arg in [
-            "--include=forced.h",
-            "-includeforced.h",
-            "-imacros=forced.h",
+        for args in [
+            vec!["--include=forced.h"],
+            vec!["-includeforced.h"],
+            vec!["-imacros=forced.h"],
+            // CMake's precompiled headers
+            vec!["-Xclang", "-include-pch", "-Xclang", "forced.h"],
         ] {
+            let arg = args.join(" ");
+            let mut arguments = vec!["clang++"];
+            arguments.extend(args);
+            arguments.extend(["-c", "../demo/demo.cpp"]);
             let json = serde_json::json!([{
                 "directory": build.to_string_lossy(),
-                "arguments": ["clang++", arg, "-c", "../demo/demo.cpp"],
+                "arguments": arguments,
                 "file": "../demo/demo.cpp",
             }]);
             fs::write(&db, json.to_string()).unwrap();

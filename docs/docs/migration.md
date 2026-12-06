@@ -183,8 +183,8 @@ To reuse the results in CI, keep the `.cpp-linter-cache` folder between runs, fo
 the CI's cache feature. Delete the folder to start over.
 
 The cache is not used if the compilation database uses the MSVC driver (`clang-cl` or `cl.exe`).
-A new header that hides another one on the include path, and changed environment variables, are
-not noticed.
+A new header that hides another one on the include path or that `__has_include` looked for, and
+changed environment variables, are not noticed.
 
 ## New in v2
 
