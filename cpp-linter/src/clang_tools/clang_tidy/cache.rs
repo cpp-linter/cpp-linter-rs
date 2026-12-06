@@ -15,7 +15,9 @@
 //!    headers changed either.
 //!
 //! The cache is skipped (but clang-tidy still runs) when the clang-tidy version is
-//! unknown or the compilation database uses the MSVC driver (which has no `-H`).
+//! unknown, the compilation database uses the MSVC driver (which has no `-H`), or a
+//! header is forced in with `-include` or `-imacros` without a precompiled header
+//! (`-H` does not list the headers that such a header includes).
 //!
 //! Known limits: a new header that shadows another one in the include path (or that
 //! `__has_include` looked for), and changes to environment variables, do not
@@ -26,7 +28,7 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
     process::Command,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::SystemTime,
 };
 
@@ -87,6 +89,8 @@ pub(super) struct TidyCache {
     bases: Vec<PathBuf>,
     /// The absolute path of the checked file.
     target: PathBuf,
+    /// The files (besides the checked file) whose content is in the key.
+    inputs: Vec<PathBuf>,
 }
 
 impl TidyCache {
@@ -163,6 +167,7 @@ impl TidyCache {
 
         // Files that the compile commands read, but `-H` does not list.
         let mut side_inputs = vec![];
+        let mut inputs = vec![];
         for db in databases {
             if let Some(hash) = file_hash(&db) {
                 if uses_msvc(&db, &hash) {
@@ -170,7 +175,8 @@ impl TidyCache {
                 }
                 key.add(db.as_os_str().as_encoded_bytes());
                 key.add(&hash);
-                side_inputs.extend(db_side_inputs(&db, &hash));
+                side_inputs.extend(db_side_inputs(&db, &hash, &target));
+                inputs.push(db);
             }
         }
         for base in &bases {
@@ -182,6 +188,7 @@ impl TidyCache {
             key.add(input.as_os_str().as_encoded_bytes());
             // An empty hash means that the file does not exist.
             key.add(file_hash(&input).unwrap_or_default());
+            inputs.push(input);
         }
         // The config files that apply to the checked file.
         for dir in target.ancestors().skip(1) {
@@ -190,6 +197,7 @@ impl TidyCache {
                 if let Some(hash) = file_hash(&config) {
                     key.add(config.as_os_str().as_encoded_bytes());
                     key.add(hash);
+                    inputs.push(config);
                 }
             }
         }
@@ -207,6 +215,7 @@ impl TidyCache {
             key: key.finish(),
             bases,
             target,
+            inputs,
         })
     }
 
@@ -252,6 +261,9 @@ impl TidyCache {
         };
         if changed(&self.target) {
             return Err(String::from("the file changed while clang-tidy ran"));
+        }
+        if let Some(input) = self.inputs.iter().find(|input| changed(input)) {
+            return Err(format!("{} changed while clang-tidy ran", input.display()));
         }
         let mut headers: Vec<Header> = vec![];
         let mut seen = HashSet::new();
@@ -367,6 +379,9 @@ enum SideInput {
     Response(PathBuf, PathBuf),
     /// A forced include (`-include`, `-imacros` or `-include-pch`).
     Forced(PathBuf),
+    /// A forced include (not a precompiled header) whose own includes are unknown:
+    /// `-H` does not list them.
+    Untracked,
 }
 
 /// Get the response files and forced includes in `args`.
@@ -380,9 +395,10 @@ fn side_inputs_of(args: &[String], dir: &Path) -> Vec<SideInput> {
             .strip_prefix('-')
             .filter(|o| o.starts_with('-'))
             .unwrap_or(opt);
-        FORCED.contains(&opt)
+        FORCED.iter().find(|forced| **forced == opt).copied()
     };
     let mut found = vec![];
+    let (mut has_pch, mut has_header) = (false, false);
     // `-Xclang` passes the next argument to the compiler itself. CMake uses it for
     // precompiled headers: `-Xclang -include-pch -Xclang <file> -Xclang -include ...`.
     let mut args = args.iter().filter(|arg| *arg != "-Xclang");
@@ -391,36 +407,81 @@ fn side_inputs_of(args: &[String], dir: &Path) -> Vec<SideInput> {
             found.push(SideInput::Response(dir.join(file), dir.to_path_buf()));
             continue;
         }
-        let forced = if option(arg) {
-            args.next().map(String::as_str)
+        let forced = if let Some(opt) = option(arg) {
+            args.next().map(|file| (opt, file.as_str()))
         } else if let Some((opt, value)) = arg.split_once('=')
-            && option(opt)
+            && let Some(opt) = option(opt)
         {
-            Some(value)
+            Some((opt, value))
         } else {
-            FORCED
-                .iter()
-                .find_map(|opt| arg.strip_prefix(opt))
-                .filter(|rest| !rest.is_empty() && !rest.starts_with('-'))
+            FORCED.iter().find_map(|opt| {
+                arg.strip_prefix(opt)
+                    .filter(|rest| !rest.is_empty() && !rest.starts_with('-'))
+                    .map(|rest| (*opt, rest))
+            })
         };
-        if let Some(file) = forced {
+        if let Some((opt, file)) = forced {
+            if opt == "-include-pch" {
+                has_pch = true;
+            } else {
+                has_header = true;
+            }
             found.push(SideInput::Forced(dir.join(file)));
+        }
+    }
+    // With a precompiled header (like CMake's), the forced header is the one that the
+    // precompiled header was made from: its includes are in the precompiled header.
+    if has_header && !has_pch {
+        found.push(SideInput::Untracked);
+    }
+    found
+}
+
+/// Get the side inputs of the commands for `target` in a compilation database.
+///
+/// If no command is for `target`, clang-tidy borrows the command of a similar file, so
+/// the side inputs of every command are returned. `hash` is the hash of the database's
+/// content.
+fn db_side_inputs(db: &Path, hash: &str, target: &Path) -> Vec<SideInput> {
+    // The side inputs of each command, by the absolute path of the command's file.
+    type Commands = Vec<(PathBuf, Vec<SideInput>)>;
+    type Seen = HashMap<(PathBuf, String), Arc<Commands>>;
+    static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Mutex::default);
+    let id = (db.to_path_buf(), hash.to_string());
+    let cached = SEEN.lock().ok().and_then(|seen| seen.get(&id).cloned());
+    let commands = cached.unwrap_or_else(|| {
+        let commands = Arc::new(db_commands(db));
+        if let Ok(mut seen) = SEEN.lock() {
+            seen.insert(id, commands.clone());
+        }
+        commands
+    });
+    let mut found = vec![];
+    let mut add = |inputs: &[SideInput]| {
+        for input in inputs {
+            if !found.contains(input) {
+                found.push(input.clone());
+            }
+        }
+    };
+    let mut matched = false;
+    for (file, inputs) in commands.iter() {
+        if file == target {
+            matched = true;
+            add(inputs);
+        }
+    }
+    if !matched {
+        for (_, inputs) in commands.iter() {
+            add(inputs);
         }
     }
     found
 }
 
-/// Get the side inputs of every command in a compilation database.
-///
-/// `hash` is the hash of the database's content.
-fn db_side_inputs(db: &Path, hash: &str) -> Vec<SideInput> {
-    type Seen = HashMap<(PathBuf, String), Vec<SideInput>>;
-    static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Mutex::default);
-    let id = (db.to_path_buf(), hash.to_string());
-    if let Some(found) = SEEN.lock().ok().and_then(|seen| seen.get(&id).cloned()) {
-        return found;
-    }
-    let mut found = vec![];
+/// Get the side inputs of each command in a compilation database, by the absolute path
+/// of the command's file. The commands of `compile_flags.txt` are for any file.
+fn db_commands(db: &Path) -> Vec<(PathBuf, Vec<SideInput>)> {
     let content = fs::read_to_string(db).unwrap_or_default();
     if db
         .file_name()
@@ -428,28 +489,30 @@ fn db_side_inputs(db: &Path, hash: &str) -> Vec<SideInput> {
     {
         let args: Vec<String> = content.lines().map(String::from).collect();
         let dir = db.parent().unwrap_or(Path::new(""));
-        found = side_inputs_of(&args, dir);
-    } else if let Ok(units) = serde_json::from_str::<Vec<serde_json::Value>>(&content) {
-        for unit in units {
-            let dir = Path::new(unit.get("directory").and_then(|d| d.as_str()).unwrap_or(""));
-            let args = match unit.get("arguments").and_then(|args| args.as_array()) {
-                Some(args) => args
-                    .iter()
-                    .filter_map(|arg| arg.as_str().map(String::from))
-                    .collect(),
-                None => split_command(unit.get("command").and_then(|c| c.as_str()).unwrap_or("")),
-            };
-            for input in side_inputs_of(&args, dir) {
-                if !found.contains(&input) {
-                    found.push(input);
-                }
-            }
-        }
+        return vec![(PathBuf::new(), side_inputs_of(&args, dir))];
     }
-    if let Ok(mut seen) = SEEN.lock() {
-        seen.insert(id, found.clone());
+    let Ok(units) = serde_json::from_str::<Vec<serde_json::Value>>(&content) else {
+        return vec![];
+    };
+    let mut commands = vec![];
+    for unit in units {
+        let text = |name: &str| {
+            unit.get(name)
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+        };
+        let dir = Path::new(text("directory"));
+        let args = match unit.get("arguments").and_then(|args| args.as_array()) {
+            Some(args) => args
+                .iter()
+                .filter_map(|arg| arg.as_str().map(String::from))
+                .collect(),
+            None => split_command(text("command")),
+        };
+        let file = normalize_path(&dir.join(text("file")));
+        commands.push((file, side_inputs_of(&args, dir)));
     }
-    found
+    commands
 }
 
 /// Get the files to add to the key for `inputs`, following nested response files.
@@ -459,6 +522,7 @@ fn db_side_inputs(db: &Path, hash: &str) -> Vec<SideInput> {
 fn side_input_files(inputs: &[SideInput], depth: u8, files: &mut Vec<PathBuf>) -> Option<()> {
     for input in inputs {
         match input {
+            SideInput::Untracked => return None,
             SideInput::Forced(path) => {
                 if !path.is_file() {
                     return None;
@@ -467,16 +531,35 @@ fn side_input_files(inputs: &[SideInput], depth: u8, files: &mut Vec<PathBuf>) -
             }
             SideInput::Response(path, dir) => {
                 files.push(path.clone());
-                if depth < 8
-                    && let Ok(content) = fs::read_to_string(path)
-                {
-                    let nested = side_inputs_of(&split_command(&content), dir);
-                    side_input_files(&nested, depth + 1, files)?;
+                if depth < 8 {
+                    side_input_files(&response_inputs(path, dir), depth + 1, files)?;
                 }
             }
         }
     }
     Some(())
+}
+
+/// Get the side inputs of the arguments in a response file.
+///
+/// The result is remembered for the file's content, since many commands may use the
+/// same response file.
+fn response_inputs(path: &Path, dir: &Path) -> Arc<Vec<SideInput>> {
+    type Seen = HashMap<(PathBuf, PathBuf, String), Arc<Vec<SideInput>>>;
+    static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Mutex::default);
+    let Some(hash) = file_hash(path) else {
+        return Arc::default();
+    };
+    let id = (path.to_path_buf(), dir.to_path_buf(), hash);
+    if let Some(found) = SEEN.lock().ok().and_then(|seen| seen.get(&id).cloned()) {
+        return found;
+    }
+    let content = fs::read_to_string(path).unwrap_or_default();
+    let found = Arc::new(side_inputs_of(&split_command(&content), dir));
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.insert(id, found.clone());
+    }
+    found
 }
 
 /// Split a command line into arguments, like clang does for a compilation database.
@@ -1014,14 +1097,33 @@ mod test {
     }
 
     #[test]
+    fn file_changed_while_running_in_key() {
+        let tmp = crate::test_common::setup_tmp_workspace();
+        let params = make_params(tmp.path());
+        let config = tmp.path().join(".clang-tidy");
+        fs::write(&config, "Checks: '-*'\n").unwrap();
+        let cache = cache_for(&params, b"content").unwrap();
+        let started = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&config, "Checks: '*'\n").unwrap();
+        let err = cache.store(&TidyRun::default(), "", started).unwrap_err();
+        assert!(err.contains(".clang-tidy changed"), "{err}");
+    }
+
+    #[test]
     fn forced_includes_and_response_files_in_key() {
         let tmp = crate::test_common::setup_tmp_workspace();
         let root = std::path::absolute(tmp.path()).unwrap();
         let build = root.join("build");
         fs::create_dir(&build).unwrap();
         fs::write(build.join("forced.h"), "#define A 0\n").unwrap();
+        fs::write(build.join("forced.h.pch"), "").unwrap();
         fs::write(build.join("flags.rsp"), "-DX @more.rsp").unwrap();
-        fs::write(build.join("more.rsp"), "-include forced.h").unwrap();
+        fs::write(
+            build.join("more.rsp"),
+            "-include-pch forced.h.pch -include forced.h",
+        )
+        .unwrap();
         let db = build.join("compile_commands.json");
         let entry = |command: &str| {
             serde_json::json!([{
@@ -1041,29 +1143,49 @@ mod test {
         fs::write(build.join("forced.h"), "#define A 1\n").unwrap();
         let key2 = cache_for(&params, b"").unwrap().key;
         assert_ne!(key2, key);
+        // the precompiled header changed
+        fs::write(build.join("forced.h.pch"), "1").unwrap();
+        let key3 = cache_for(&params, b"").unwrap().key;
+        assert_ne!(key3, key2);
         // a response file changed
-        fs::write(build.join("more.rsp"), "-include forced.h -DY").unwrap();
-        assert_ne!(cache_for(&params, b"").unwrap().key, key2);
+        fs::write(
+            build.join("more.rsp"),
+            "-include-pch forced.h.pch -include forced.h -DY",
+        )
+        .unwrap();
+        assert_ne!(cache_for(&params, b"").unwrap().key, key3);
+        // a forced include without a precompiled header: its includes are unknown
+        fs::write(build.join("more.rsp"), "-include forced.h").unwrap();
+        assert!(cache_for(&params, b"").is_none());
 
-        // a forced include that can't be found without the include path
+        // a precompiled header that can't be found without the include path
         fs::write(
             &db,
-            entry("clang++ -include not-here.h -c ../demo/demo.cpp"),
+            entry("clang++ -include-pch not-here.pch -c ../demo/demo.cpp"),
         )
         .unwrap();
         assert!(cache_for(&params, b"").is_none());
 
         // `arguments` instead of `command`, and the other spellings
         for args in [
-            vec!["--include=forced.h"],
-            vec!["-includeforced.h"],
-            vec!["-imacros=forced.h"],
+            vec!["--include=forced.h", "-include-pch", "forced.h.pch"],
+            vec!["-includeforced.h", "--include-pch=forced.h.pch"],
+            vec!["-imacros=forced.h", "-include-pch../build/forced.h.pch"],
             // CMake's precompiled headers
-            vec!["-Xclang", "-include-pch", "-Xclang", "forced.h"],
+            vec![
+                "-Xclang",
+                "-include-pch",
+                "-Xclang",
+                "forced.h.pch",
+                "-Xclang",
+                "-include",
+                "-Xclang",
+                "forced.h",
+            ],
         ] {
             let arg = args.join(" ");
             let mut arguments = vec!["clang++"];
-            arguments.extend(args);
+            arguments.extend(args.iter());
             arguments.extend(["-c", "../demo/demo.cpp"]);
             let json = serde_json::json!([{
                 "directory": build.to_string_lossy(),
@@ -1075,6 +1197,46 @@ mod test {
             fs::write(build.join("forced.h"), format!("// {arg}\n")).unwrap();
             assert_ne!(cache_for(&params, b"").unwrap().key, key, "{arg}");
         }
+        // forced includes without a precompiled header: their includes are unknown
+        for args in [
+            vec!["-imacros", "forced.h"],
+            vec!["-Xclang", "-include", "-Xclang", "forced.h"],
+        ] {
+            let mut arguments = vec!["clang++"];
+            arguments.extend(args.iter());
+            arguments.extend(["-c", "../demo/demo.cpp"]);
+            let json = serde_json::json!([{
+                "directory": build.to_string_lossy(),
+                "arguments": arguments,
+                "file": "../demo/demo.cpp",
+            }]);
+            fs::write(&db, json.to_string()).unwrap();
+            assert!(cache_for(&params, b"").is_none(), "{}", args.join(" "));
+        }
+
+        // only the commands for the checked file count, if it has any
+        let json = serde_json::json!([
+            {
+                "directory": build.to_string_lossy(),
+                "command": "clang++ -include forced.h -c other.cpp",
+                "file": "other.cpp",
+            },
+            {
+                "directory": build.to_string_lossy(),
+                "command": "clang++ @flags.rsp -c ../demo/demo.cpp",
+                "file": "../demo/demo.cpp",
+            },
+        ]);
+        fs::write(&db, json.to_string()).unwrap();
+        fs::write(build.join("more.rsp"), "-DZ").unwrap();
+        assert!(cache_for(&params, b"").is_some());
+        let json = serde_json::json!([{
+            "directory": build.to_string_lossy(),
+            "command": "clang++ -include forced.h -c other.cpp",
+            "file": "other.cpp",
+        }]);
+        fs::write(&db, json.to_string()).unwrap();
+        assert!(cache_for(&params, b"").is_none());
 
         // compile_flags.txt and extra arguments
         let params = ClangParams {
@@ -1086,14 +1248,21 @@ mod test {
         fs::write(root.join("forced.h"), "").unwrap();
         fs::write(
             root.join("demo/compile_flags.txt"),
-            "-include-pch\n../pch.h\n",
+            "-include-pch\n../pch\n",
         )
         .unwrap();
+        // a forced include without a precompiled header in the same arguments
+        fs::write(root.join("pch"), "").unwrap();
         assert!(cache_for(&params, b"").is_none());
-        fs::write(root.join("pch.h"), "").unwrap();
+        let params = ClangParams {
+            extra_args: vec![String::from("-include-pch"), String::from("pch")],
+            ..params
+        };
         let key = cache_for(&params, b"").unwrap().key;
-        fs::write(root.join("forced.h"), "// changed\n").unwrap();
+        fs::write(root.join("pch"), "// changed\n").unwrap();
         assert_ne!(cache_for(&params, b"").unwrap().key, key);
+        fs::remove_file(root.join("pch")).unwrap();
+        assert!(cache_for(&params, b"").is_none());
     }
 
     #[test]

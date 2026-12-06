@@ -182,7 +182,8 @@ includes. Only the other files run clang-tidy again, so a second run is much fas
 To reuse the results in CI, keep the `.cpp-linter-cache` folder between runs, for example with
 the CI's cache feature. Delete the folder to start over.
 
-The cache is not used if the compilation database uses the MSVC driver (`clang-cl` or `cl.exe`).
+The cache is not used if the compilation database uses the MSVC driver (`clang-cl` or `cl.exe`),
+or forces a header in with `-include` or `-imacros` without a precompiled header.
 A new header that hides another one on the include path or that `__has_include` looked for, and
 changed environment variables, are not noticed.
 
