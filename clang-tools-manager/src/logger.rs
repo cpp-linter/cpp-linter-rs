@@ -208,11 +208,19 @@ mod test {
     }
 
     /// A writer whose reader is gone, like stdout piped to `head` after it exits.
-    struct ClosedPipe;
+    ///
+    /// With `buffered`, writes succeed and only the flush fails.
+    struct ClosedPipe {
+        buffered: bool,
+    }
 
     impl std::io::Write for ClosedPipe {
-        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::ErrorKind::BrokenPipe.into())
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.buffered {
+                Ok(buf.len())
+            } else {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Err(std::io::ErrorKind::BrokenPipe.into())
@@ -223,18 +231,20 @@ mod test {
     fn closed_pipe_does_not_panic() {
         log::set_max_level(log::LevelFilter::Info);
         let logger = SimpleLogger;
-        for (target, module) in [
-            ("cpp_linter", Some("cpp_linter")),
-            ("other", Some("other_crate")),
-            ("CI_LOG_GROUPING", None),
-        ] {
-            let record = Record::builder()
-                .args(format_args!("not shown"))
-                .target(target)
-                .level(Level::Info)
-                .module_path(module)
-                .build();
-            logger.write_record(&mut ClosedPipe, &record);
+        for buffered in [false, true] {
+            for (target, module) in [
+                ("cpp_linter", Some("cpp_linter")),
+                ("other", Some("other_crate")),
+                ("CI_LOG_GROUPING", None),
+            ] {
+                let record = Record::builder()
+                    .args(format_args!("not shown"))
+                    .target(target)
+                    .level(Level::Info)
+                    .module_path(module)
+                    .build();
+                logger.write_record(&mut ClosedPipe { buffered }, &record);
+            }
         }
     }
 
