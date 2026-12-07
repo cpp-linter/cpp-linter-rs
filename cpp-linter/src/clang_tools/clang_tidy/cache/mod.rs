@@ -681,7 +681,7 @@ fn uses_msvc(db: &Path, hash: &str) -> bool {
     found
 }
 
-/// Get the output of `clang-tidy --version`, if it shows a version number.
+/// Get the output of `clang-tidy --version`, if it ran.
 fn tool_version(program: &Path) -> Option<String> {
     static VERSIONS: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> =
         LazyLock::new(Mutex::default);
@@ -695,7 +695,8 @@ fn tool_version(program: &Path) -> Option<String> {
     let version = ClangTool::ClangTidy
         .capture_version_output(program)
         .ok()
-        .map(|(_, output)| output);
+        .map(|output| output.trim().to_string())
+        .filter(|output| !output.is_empty());
     if let Ok(mut versions) = VERSIONS.lock() {
         versions.insert(program.to_path_buf(), version.clone());
     }
