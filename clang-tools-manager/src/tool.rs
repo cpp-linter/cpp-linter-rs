@@ -157,11 +157,7 @@ impl ClangTool {
 
     /// Run `clang-tool --version`, then extract and return the version number.
     pub fn capture_version(&self, path: &Path) -> Result<Version, GetClangVersionError> {
-        let output = Command::new(path)
-            .arg("--version")
-            .output()
-            .map_err(|e| GetClangVersionError::Command(path.to_path_buf(), e))?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stdout = self.capture_version_output(path)?;
         let version_pattern = Regex::new(r"(?i)version[^\d]*([\d.]+)")?;
         if let Some(captures) = version_pattern.captures(&stdout)
             && let Some(result) = captures.get(1)
@@ -169,7 +165,19 @@ impl ClangTool {
             let version = Version::parse(result.as_str())?;
             return Ok(version);
         }
-        Err(GetClangVersionError::VersionParse(stdout.to_string()))
+        Err(GetClangVersionError::VersionParse(stdout))
+    }
+
+    /// Run `clang-tool --version`, then return its whole output.
+    ///
+    /// The output also tells apart different builds of the same version (eg. the vendor
+    /// or the LLVM revision).
+    pub fn capture_version_output(&self, path: &Path) -> Result<String, GetClangVersionError> {
+        let output = Command::new(path)
+            .arg("--version")
+            .output()
+            .map_err(|e| GetClangVersionError::Command(path.to_path_buf(), e))?;
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 
     pub fn symlink_bin(
