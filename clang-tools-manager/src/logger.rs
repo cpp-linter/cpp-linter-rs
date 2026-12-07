@@ -76,27 +76,25 @@ impl SimpleLogger {
             // this log is meant to manipulate a CI workflow's log grouping
             let _ = writeln!(out, "{}", record.args()).and_then(|()| out.flush());
         } else if self.enabled(record.metadata()) {
-            let module = record.module_path();
-            let written = if module
-                .is_none_or(|v| v.starts_with("cpp_linter") || v.starts_with("clang_tools"))
-            {
-                writeln!(
+            let written = match record.module_path() {
+                Some(module)
+                    if !(module.starts_with("cpp_linter") || module.starts_with("clang_tools")) =>
+                {
+                    writeln!(
+                        out,
+                        "[{}]{{{}:{}}}: {}",
+                        Self::level_color(&record.level()),
+                        module,
+                        record.line().unwrap_or_default(),
+                        record.args()
+                    )
+                }
+                _ => writeln!(
                     out,
                     "[{}]: {}",
                     Self::level_color(&record.level()),
                     record.args()
-                )
-            } else if let Some(module) = module {
-                writeln!(
-                    out,
-                    "[{}]{{{}:{}}}: {}",
-                    Self::level_color(&record.level()),
-                    module,
-                    record.line().unwrap_or_default(),
-                    record.args()
-                )
-            } else {
-                Ok(())
+                ),
             };
             let _ = written.and_then(|()| out.flush());
         }
@@ -238,6 +236,16 @@ mod test {
                 .build();
             logger.write_record(&mut ClosedPipe, &record);
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn sigpipe_is_reset() {
+        super::reset_sigpipe();
+        // SAFETY: no other test changes the action for SIGPIPE;
+        // this sets the same action again and reads back the one before it.
+        let previous = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+        assert_eq!(previous, libc::SIG_DFL);
     }
 
     #[test]
