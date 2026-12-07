@@ -311,6 +311,7 @@ dependencies = [
  "colored",
  "directories",
  "flate2",
+ "libc",
  "log",
  "mockito",
  "regex",

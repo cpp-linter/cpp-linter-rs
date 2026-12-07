@@ -50,35 +50,53 @@ pub fn is_log_to_stderr() -> bool {
     LOG_TO_STDERR.load(Ordering::Relaxed)
 }
 
+/// Let a closed stdout end the program quietly, like most command line tools do.
+///
+/// Rust ignores `SIGPIPE`, so writing to a pipe whose reader has exited
+/// (eg. `cpp-linter | head -1`) fails, and `println!` panics.
+/// This restores the default action, so the process just ends.
+/// Only call it from a program's `main()`: the Python and Node.js bindings run in
+/// the interpreter's process, which keeps its own signal handling.
+/// Only on Unix: Windows has no `SIGPIPE`.
+#[cfg(unix)]
+pub fn reset_sigpipe() {
+    // SAFETY: called once at the start of `main()`, before the async runtime starts its threads.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
 impl SimpleLogger {
-    #[allow(clippy::expect_used)]
+    /// Write one log record to `out`.
+    ///
+    /// A failed write is ignored: a logger has nowhere to report it, and the
+    /// output may be gone on purpose (eg. `cpp-linter | head` closes the pipe early).
     fn write_record(&self, out: &mut impl Write, record: &Record) {
         if record.target() == "CI_LOG_GROUPING" {
             // this log is meant to manipulate a CI workflow's log grouping
-            writeln!(out, "{}", record.args()).expect("Failed to write log command");
-            out.flush().expect("Failed to flush log command");
+            let _ = writeln!(out, "{}", record.args()).and_then(|()| out.flush());
         } else if self.enabled(record.metadata()) {
-            let module = record.module_path();
-            if module.is_none_or(|v| v.starts_with("cpp_linter") || v.starts_with("clang_tools")) {
-                writeln!(
+            let written = match record.module_path() {
+                Some(module)
+                    if !(module.starts_with("cpp_linter") || module.starts_with("clang_tools")) =>
+                {
+                    writeln!(
+                        out,
+                        "[{}]{{{}:{}}}: {}",
+                        Self::level_color(&record.level()),
+                        module,
+                        record.line().unwrap_or_default(),
+                        record.args()
+                    )
+                }
+                _ => writeln!(
                     out,
                     "[{}]: {}",
                     Self::level_color(&record.level()),
                     record.args()
-                )
-                .expect("Failed to write log message");
-            } else if let Some(module) = module {
-                writeln!(
-                    out,
-                    "[{}]{{{}:{}}}: {}",
-                    Self::level_color(&record.level()),
-                    module,
-                    record.line().unwrap_or_default(),
-                    record.args()
-                )
-                .expect("Failed to write detailed log message");
-            }
-            out.flush().expect("Failed to flush log message");
+                ),
+            };
+            let _ = written.and_then(|()| out.flush());
         }
     }
 
@@ -187,6 +205,57 @@ mod test {
                 .build(),
         );
         logger.flush();
+    }
+
+    /// A writer whose reader is gone, like stdout piped to `head` after it exits.
+    ///
+    /// With `buffered`, writes succeed and only the flush fails.
+    struct ClosedPipe {
+        buffered: bool,
+    }
+
+    impl std::io::Write for ClosedPipe {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.buffered {
+                Ok(buf.len())
+            } else {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    #[test]
+    fn closed_pipe_does_not_panic() {
+        log::set_max_level(log::LevelFilter::Info);
+        let logger = SimpleLogger;
+        for buffered in [false, true] {
+            for (target, module) in [
+                ("cpp_linter", Some("cpp_linter")),
+                ("other", Some("other_crate")),
+                ("CI_LOG_GROUPING", None),
+            ] {
+                let record = Record::builder()
+                    .args(format_args!("not shown"))
+                    .target(target)
+                    .level(Level::Info)
+                    .module_path(module)
+                    .build();
+                logger.write_record(&mut ClosedPipe { buffered }, &record);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn sigpipe_is_reset() {
+        super::reset_sigpipe();
+        // SAFETY: no other test changes the action for SIGPIPE;
+        // this sets the same action again and reads back the one before it.
+        let previous = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+        assert_eq!(previous, libc::SIG_DFL);
     }
 
     #[test]

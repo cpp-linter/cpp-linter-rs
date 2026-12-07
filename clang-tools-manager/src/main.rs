@@ -1,4 +1,6 @@
 use anyhow::Result;
+#[cfg(unix)]
+use clang_tools_manager::logger::reset_sigpipe;
 use clang_tools_manager::{
     ClangTool, RequestedVersion,
     logger::{CLI_HELP_STYLE, try_init_logger},
@@ -77,8 +79,17 @@ pub struct CliOptions {
     pub no_mod_sys: bool,
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // before the async runtime starts its threads
+    #[cfg(unix)]
+    reset_sigpipe();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> Result<()> {
     try_init_logger();
     let options = CliOptions::parse();
     if options.verbose {
