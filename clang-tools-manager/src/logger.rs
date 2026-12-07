@@ -57,9 +57,9 @@ pub fn is_log_to_stderr() -> bool {
 /// This restores the default action, so the process just ends.
 /// Only call it from a program's `main()`: the Python and Node.js bindings run in
 /// the interpreter's process, which keeps its own signal handling.
-/// It does nothing on Windows, which has no `SIGPIPE`.
+/// Only on Unix: Windows has no `SIGPIPE`.
+#[cfg(unix)]
 pub fn reset_sigpipe() {
-    #[cfg(unix)]
     // SAFETY: called once at the start of `main()`, before the async runtime starts its threads.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);

@@ -1,7 +1,9 @@
 use anyhow::Result;
+#[cfg(unix)]
+use clang_tools_manager::logger::reset_sigpipe;
 use clang_tools_manager::{
     ClangTool, RequestedVersion,
-    logger::{CLI_HELP_STYLE, reset_sigpipe, try_init_logger},
+    logger::{CLI_HELP_STYLE, try_init_logger},
 };
 use clap::Parser;
 
@@ -79,6 +81,7 @@ pub struct CliOptions {
 
 fn main() -> Result<()> {
     // before the async runtime starts its threads
+    #[cfg(unix)]
     reset_sigpipe();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
