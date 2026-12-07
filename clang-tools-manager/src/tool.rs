@@ -157,6 +157,18 @@ impl ClangTool {
 
     /// Run `clang-tool --version`, then extract and return the version number.
     pub fn capture_version(&self, path: &Path) -> Result<Version, GetClangVersionError> {
+        self.capture_version_output(path)
+            .map(|(version, _output)| version)
+    }
+
+    /// Run `clang-tool --version`, then return the version number and the whole output.
+    ///
+    /// The output also tells apart different builds of the same version (eg. the vendor
+    /// or the LLVM revision).
+    pub fn capture_version_output(
+        &self,
+        path: &Path,
+    ) -> Result<(Version, String), GetClangVersionError> {
         let output = Command::new(path)
             .arg("--version")
             .output()
@@ -167,7 +179,7 @@ impl ClangTool {
             && let Some(result) = captures.get(1)
         {
             let version = Version::parse(result.as_str())?;
-            return Ok(version);
+            return Ok((version, stdout.trim().to_string()));
         }
         Err(GetClangVersionError::VersionParse(stdout.to_string()))
     }
