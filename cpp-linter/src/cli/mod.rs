@@ -285,7 +285,7 @@ pub struct SourceOptions {
     /// > [!NOTE]
     /// > The `GITHUB_TOKEN` should be supplied when running on a
     /// > private repository with this option enabled, otherwise the runner
-    /// > does not not have the privilege to list the changed files for an event.
+    /// > does not have the privilege to list the changed files for an event.
     /// >
     /// > See [Authenticating with the `GITHUB_TOKEN`](
     /// > https://docs.github.com/en/actions/reference/authentication-in-a-workflow).
