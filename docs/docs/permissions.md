@@ -6,7 +6,7 @@ This is an exhaustive list of required permissions organized by features.
 
 > [!IMPORTANT]
 > The `GITHUB_TOKEN` environment variable should be supplied when running on a private repository.
-> Otherwise the runner does not not have the privileges needed for the features mentioned here.
+> Otherwise the runner does not have the privileges needed for the features mentioned here.
 >
 > See also [Authenticating with the `GITHUB_TOKEN`](https://docs.github.com/en/actions/reference/authentication-in-a-workflow)
 
