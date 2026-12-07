@@ -1,17 +1,21 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     process::Command,
     str::FromStr,
-    sync::Mutex,
+    sync::{Mutex, PoisonError},
     time::{Duration, SystemTime},
 };
 
 use clang_tools_manager::RequestedVersion;
 
-use super::{CompilationUnit, TidyCache, TidyRun, header_line, split_command, strip_header_list};
+use super::{
+    CompilationUnit, Header, SideInput, TidyCache, TidyRun, db_side_inputs, header_line, remember,
+    response_inputs, side_input_files, split_command, strip_header_list,
+};
 use crate::{
     clang_tools::{ClangTool, clang_tidy::run_clang_tidy},
     cli::ClangParams,
@@ -303,9 +307,7 @@ fn relative_headers_from_build_dir() {
     assert_eq!(cache.bases, vec![build.clone(), root.clone()]);
     // unless the units use different folders
     let mut two_dirs = params.clone();
-    if let Some(units) = two_dirs.database_json.as_mut() {
-        units[1].directory = root.to_string_lossy().to_string();
-    }
+    two_dirs.database_json.as_mut().unwrap()[1].directory = root.to_string_lossy().to_string();
     let cache = TidyCache::new(&header, &two_dirs, &cmd, b"").unwrap();
     assert_eq!(cache.bases, vec![root.clone()]);
     let cache = cache_for(&params, b"").unwrap();
@@ -520,6 +522,9 @@ fn split_commands() {
         expected
     );
     assert_eq!(split_command(r#"a "q\"q""#), ["a", r#"q"q"#]);
+    // a backslash at the end
+    let expected: &[&str] = if cfg!(windows) { &["a\\"] } else { &["a"] };
+    assert_eq!(split_command("a\\"), expected);
     if cfg!(windows) {
         assert_eq!(
             split_command(r"-include C:\x\f.h"),
@@ -613,4 +618,91 @@ fn header_list_lines() {
         strip_header_list(". a.h\n.. b.h\n1 warning generated.\n"),
         "1 warning generated.\n"
     );
+}
+
+#[test]
+fn side_inputs_of_database() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let db = dir.join("compile_commands.json");
+    let unit = |file: &str| {
+        serde_json::json!({
+            "directory": dir.to_string_lossy(),
+            "command": "cc @common.rsp -c x.cpp",
+            "file": file,
+        })
+    };
+    fs::write(
+        &db,
+        serde_json::json!([unit("a.cpp"), unit("b.cpp")]).to_string(),
+    )
+    .unwrap();
+    // a file without a command borrows every command; a side input shared by them is
+    // listed once
+    assert_eq!(
+        db_side_inputs(&db, "1", &dir.join("c.cpp")),
+        [SideInput::Response(
+            dir.join("common.rsp"),
+            dir.to_path_buf()
+        )]
+    );
+    // a database that is not valid JSON has no commands
+    fs::write(&db, "not json").unwrap();
+    assert!(db_side_inputs(&db, "2", &dir.join("a.cpp")).is_empty());
+}
+
+#[test]
+fn nested_response_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    // a response file that does not exist has no side inputs
+    let missing = dir.join("missing.rsp");
+    assert!(response_inputs(&missing, dir).is_empty());
+    let mut files = vec![];
+    let inputs = [SideInput::Response(missing.clone(), dir.to_path_buf())];
+    assert!(side_input_files(&inputs, 0, &mut files).is_some());
+    assert_eq!(files, [missing]);
+    // nesting stops at a depth of 8, even if a response file names itself
+    let looped = dir.join("loop.rsp");
+    fs::write(&looped, "@loop.rsp").unwrap();
+    let mut files = vec![];
+    let inputs = [SideInput::Response(looped.clone(), dir.to_path_buf())];
+    assert!(side_input_files(&inputs, 0, &mut files).is_some());
+    assert_eq!(files, vec![looped; 9]);
+}
+
+#[test]
+fn cache_without_folders() {
+    let cache = TidyCache {
+        path: PathBuf::new(),
+        key: String::new(),
+        bases: vec![],
+        target: PathBuf::from("not-here.cpp"),
+        inputs: vec![],
+    };
+    // no folder to look for the configs of headers in
+    let header = Header {
+        path: PathBuf::from("a.h"),
+        hash: String::new(),
+    };
+    assert!(cache.header_configs(&[header]).is_empty());
+    // no folder to store the entry in
+    assert_eq!(
+        cache.store(&TidyRun::default(), "", later()),
+        Err(String::from("unknown cache folder"))
+    );
+}
+
+#[test]
+fn poisoned_memo_left_alone() {
+    let memo = Mutex::new(HashMap::new());
+    remember(&memo, 1, "a");
+    let poison = std::panic::catch_unwind(|| {
+        let _memo = memo.lock().unwrap();
+        panic!("poison the lock");
+    });
+    assert!(poison.is_err() && memo.is_poisoned());
+    remember(&memo, 2, "b");
+    let memo = memo.into_inner().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(memo, HashMap::from([(1, "a")]));
 }
