@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- markdownlint-disable MD024 -->
 
+## [2.0.0-rc.30] - 2026-12-08
+
+### <!-- 6 --> 📦 Dependency updates
+
+- Bump oxlint from 1.93.0 to 1.94.0 in the npm group by @dependabot[bot] in [#622](https://github.com/cpp-linter/cpp-linter-rs/pull/622)
+
+[2.0.0-rc.30]: https://github.com/cpp-linter/cpp-linter-rs/compare/cpp-linter-js/v2.0.0-rc.29...cpp-linter-js/v2.0.0-rc.30
+
+Full commit diff: [`cpp-linter-js/v2.0.0-rc.29...cpp-linter-js/v2.0.0-rc.30`][2.0.0-rc.30]
+
 ## [cpp-linter-js/v2.0.0-rc.26] - 2026-11-24
 
 ### <!-- 4 --> 🛠️ Fixed
