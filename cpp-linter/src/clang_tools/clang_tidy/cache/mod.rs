@@ -26,6 +26,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    hash::Hash,
     path::{Component, Path, PathBuf},
     process::Command,
     sync::{Arc, LazyLock, Mutex},
@@ -451,9 +452,7 @@ fn db_side_inputs(db: &Path, hash: &str, target: &Path) -> Vec<SideInput> {
     let cached = SEEN.lock().ok().and_then(|seen| seen.get(&id).cloned());
     let commands = cached.unwrap_or_else(|| {
         let commands = Arc::new(db_commands(db));
-        if let Ok(mut seen) = SEEN.lock() {
-            seen.insert(id, commands.clone());
-        }
+        remember(&SEEN, id, commands.clone());
         commands
     });
     let mut found = vec![];
@@ -556,9 +555,7 @@ fn response_inputs(path: &Path, dir: &Path) -> Arc<Vec<SideInput>> {
     }
     let content = fs::read_to_string(path).unwrap_or_default();
     let found = Arc::new(side_inputs_of(&split_command(&content), dir));
-    if let Ok(mut seen) = SEEN.lock() {
-        seen.insert(id, found.clone());
-    }
+    remember(&SEEN, id, found.clone());
     found
 }
 
@@ -675,9 +672,7 @@ fn uses_msvc(db: &Path, hash: &str) -> bool {
         let content = String::from_utf8_lossy(&content).to_lowercase();
         is_msvc_arg(&content) || content.contains("clang-cl") || content.contains("cl.exe")
     });
-    if let Ok(mut seen) = SEEN.lock() {
-        seen.insert(id, found);
-    }
+    remember(&SEEN, id, found);
     found
 }
 
@@ -697,9 +692,7 @@ fn tool_version(program: &Path) -> Option<String> {
         .ok()
         .map(|output| output.trim().to_string())
         .filter(|output| !output.is_empty());
-    if let Ok(mut versions) = VERSIONS.lock() {
-        versions.insert(program.to_path_buf(), version.clone());
-    }
+    remember(&VERSIONS, program.to_path_buf(), version.clone());
     version
 }
 
@@ -722,10 +715,17 @@ fn file_hash(path: &Path) -> Option<String> {
         return Some(hash);
     }
     let hash = hex(Sha256::digest(fs::read(path).ok()?));
-    if let Ok(mut hashes) = HASHES.lock() {
-        hashes.insert(path.to_path_buf(), (stamp, hash.clone()));
-    }
+    remember(&HASHES, path.to_path_buf(), (stamp, hash.clone()));
     Some(hash)
+}
+
+/// Remember a value for later calls of the same function.
+///
+/// A poisoned lock is left alone: the value is just worked out again next time.
+fn remember<K: Eq + Hash, V>(memo: &Mutex<HashMap<K, V>>, key: K, value: V) {
+    if let Ok(mut memo) = memo.lock() {
+        memo.insert(key, value);
+    }
 }
 
 /// Format bytes as lower case hexadecimal.
