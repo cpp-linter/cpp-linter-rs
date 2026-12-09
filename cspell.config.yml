@@ -45,6 +45,7 @@ words:
   - flate
   - fontawesome
   - forgejo
+  - getattr
   - gitea
   - gitmodules
   - gnueabi
