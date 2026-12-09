@@ -724,7 +724,7 @@ mod test {
     #[test]
     #[allow(clippy::single_range_in_vec_init)]
     fn pure_insertion_outside_the_diff() {
-        // Neither neighbour of the inserted line is in the PR's diff:
+        // Neither neighbor of the inserted line is in the PR's diff:
         // no suggestion (the fix stays in the patch).
         let comments = suggestions_for("a\nb\nc\nd\n", "a\nb\nnew\nc\nd\n", vec![4..=4]);
         assert!(comments.is_empty(), "{comments:?}");
