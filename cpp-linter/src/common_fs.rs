@@ -130,25 +130,33 @@ impl FileObj {
         }
     }
 
-    /// Is the range from `start_line` to `end_line` contained in a single item of
-    /// [`FileObj::diff_chunks`]?
+    /// Which lines (1-based, in the file before the fix) a review comment for this hunk
+    /// should cover, if they are all in one item of [`FileObj::diff_chunks`].
+    ///
+    /// A hunk that only inserts lines replaces nothing, but a suggestion must replace
+    /// at least one line. So the comment covers the line just above the inserted lines
+    /// (or, if that one is not in the diff, the line just below them), and the
+    /// suggestion repeats that line (see [`FileObj::get_suggestions()`]).
     pub fn is_hunk_in_diff(&self, hunk: &Hunk) -> Option<(u32, u32)> {
-        let (start_line, end_line) = if !hunk.before.is_empty() {
-            // if old hunk's total lines is > 0
-            let start = hunk.before.start.saturating_add(1); // convert to 1-based line numbers
-            (start, hunk.before.start + hunk.before.len() as u32)
-        } else {
-            // old hunk's total lines is 0, meaning changes were only added
-            let start = hunk.after.start.saturating_add(1); // convert to 1-based line numbers
-            // make old hunk's range span 1 line
-            (start, start)
+        let in_one_chunk = |start_line: u32, end_line: u32| {
+            self.diff_chunks
+                .iter()
+                .any(|range| range.contains(&start_line) && range.contains(&end_line))
         };
-        for range in &self.diff_chunks {
-            if range.contains(&start_line) && range.contains(&end_line) {
-                return Some((start_line, end_line));
-            }
+        if hunk.before.is_empty() {
+            // `hunk.before.start` is the 0-based index of the line below the inserted
+            // lines, so it is also the 1-based number of the line above them.
+            let above = hunk.before.start;
+            let below = above.saturating_add(1);
+            [above, below]
+                .into_iter()
+                .find(|&line| line > 0 && in_one_chunk(line, line))
+                .map(|line| (line, line))
+        } else {
+            let start_line = hunk.before.start.saturating_add(1); // convert to 1-based line numbers
+            let end_line = hunk.before.start + hunk.before.len() as u32;
+            in_one_chunk(start_line, end_line).then_some((start_line, end_line))
         }
-        None
     }
 
     /// Similar to [`FileObj::is_hunk_in_diff()`] but looks for a single line instead of
@@ -391,11 +399,23 @@ impl FileObj {
                         );
                     } else {
                         suggestion.push_str("```suggestion\n");
+                        // A pure insertion is suggested as a change of the line it is
+                        // anchored to (see `is_hunk_in_diff()`), so repeat that line.
+                        let anchor = hunk
+                            .is_pure_insertion()
+                            .then(|| &input.before[start_line as usize - 1]);
+                        let anchor_above = hunk.before.start == start_line;
+                        if let Some(token) = anchor.filter(|_| anchor_above) {
+                            suggestion.push_str(input.interner[*token]);
+                        }
                         for token in
                             &input.after[hunk.after.start as usize..hunk.after.end as usize]
                         {
                             let line = &input.interner[*token];
                             suggestion.push_str(line);
+                        }
+                        if let Some(token) = anchor.filter(|_| !anchor_above) {
+                            suggestion.push_str(input.interner[*token]);
                         }
                         if !suggestion.ends_with('\n') {
                             // the last line of the file has no line break;
@@ -631,6 +651,83 @@ mod test {
             suggestion.contains("Please remove the line(s)\n- 2"),
             "unexpected suggestion: {suggestion}"
         );
+    }
+
+    /// Make the review suggestions for a fix of `original` into `patched`,
+    /// with `diff_chunks` as the lines changed in the PR.
+    fn suggestions_for(
+        original: &str,
+        patched: &str,
+        diff_chunks: Vec<std::ops::RangeInclusive<u32>>,
+    ) -> Vec<(u32, u32, String)> {
+        let repo_root = TempDir::new().unwrap();
+        let file_name = PathBuf::from("test_file.cpp");
+        fs::write(repo_root.path().join(&file_name), original).unwrap();
+        let patched_file = NamedTempFile::new().unwrap();
+        fs::write(patched_file.path(), patched).unwrap();
+        let added_lines = diff_chunks.iter().flat_map(|r| r.clone()).collect();
+        let mut file_obj = FileObj::from(file_name, added_lines, diff_chunks);
+        file_obj.patched_path = Some(patched_file.path().to_path_buf());
+        let mut review_comments = ReviewComments::default();
+        file_obj
+            .make_suggestions_from_patch(
+                &mut review_comments,
+                false,
+                repo_root.path(),
+                &ClangParams::default_patch_path(repo_root.path()),
+            )
+            .unwrap();
+        review_comments
+            .comments
+            .into_iter()
+            .map(|c| {
+                let body = c.suggestion.split_once("```suggestion\n").unwrap().1;
+                (c.line_start, c.line_end, body.to_string())
+            })
+            .collect()
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn pure_insertion_keeps_the_anchor_line() {
+        // A line is inserted after line 1. Accepting the suggestion must keep line 1
+        // and must not touch line 2.
+        let comments = suggestions_for(
+            "#include <cstdio>\nint x;\n",
+            "#include <cstdio>\n#include <cstdlib>\nint x;\n",
+            vec![1..=2],
+        );
+        assert_eq!(
+            comments,
+            vec![(
+                1,
+                1,
+                "#include <cstdio>\n#include <cstdlib>\n```\n".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn pure_insertion_anchored_below() {
+        // At the top of the file there is no line above, so the line below is used.
+        let comments = suggestions_for("int x;\n", "#include <cstdlib>\nint x;\n", vec![1..=1]);
+        assert_eq!(
+            comments,
+            vec![(1, 1, "#include <cstdlib>\nint x;\n```\n".to_string())]
+        );
+        // The line above is not in the PR's diff, but the line below is.
+        let comments = suggestions_for("a\nb\nc\n", "a\nb\nnew\nc\n", vec![3..=3]);
+        assert_eq!(comments, vec![(3, 3, "new\nc\n```\n".to_string())]);
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn pure_insertion_outside_the_diff() {
+        // Neither neighbour of the inserted line is in the PR's diff:
+        // no suggestion (the fix stays in the patch).
+        let comments = suggestions_for("a\nb\nc\nd\n", "a\nb\nnew\nc\nd\n", vec![4..=4]);
+        assert!(comments.is_empty(), "{comments:?}");
     }
 
     #[test]
