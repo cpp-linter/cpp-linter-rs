@@ -2,16 +2,25 @@ use pyo3::{
     exceptions::{PyOSError, PySystemExit},
     prelude::*,
 };
-use std::env;
 use tokio::runtime::Builder;
 
 use ::cpp_linter::run::run_main;
 
-/// Run [`run_main()`] with the given CLI args,
-/// or the process' args (without the path to the python interpreter) if none are given.
-fn run(args: Option<Vec<String>>) -> anyhow::Result<()> {
-    // exclude path to python interpreter
-    let args = args.unwrap_or(env::args().collect::<Vec<String>>()[1..].to_vec());
+/// The command line as python sees it (`sys.argv`), starting with the script's name.
+///
+/// `std::env::args()` is not used: an extension module may not see the process' args
+/// (on musl, eg. Alpine, it is empty), and they start with the python interpreter.
+fn python_argv(py: Python<'_>) -> PyResult<Vec<String>> {
+    let mut argv: Vec<String> = py.import("sys")?.getattr("argv")?.extract()?;
+    if argv.is_empty() {
+        // An embedded interpreter can leave `sys.argv` empty.
+        argv.push("cpp-linter".to_string());
+    }
+    Ok(argv)
+}
+
+/// Run [`run_main()`] with the given CLI args (starting with the program's name).
+fn run(args: Vec<String>) -> anyhow::Result<()> {
     Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -24,7 +33,11 @@ fn run(args: Option<Vec<String>>) -> anyhow::Result<()> {
 /// Errors are raised as an ``OSError``.
 #[pyfunction]
 #[pyo3(signature = (args = None))]
-fn main(args: Option<Vec<String>>) -> PyResult<()> {
+fn main(py: Python<'_>, args: Option<Vec<String>>) -> PyResult<()> {
+    let args = match args {
+        Some(args) => args,
+        None => python_argv(py)?,
+    };
     run(args).map_err(|e| PyOSError::new_err(e.to_string()))
 }
 
@@ -33,8 +46,8 @@ fn main(args: Option<Vec<String>>) -> PyResult<()> {
 /// Like the ``cpp-linter`` executable, this prints an error on a line starting with ``Error:``
 /// and exits with code 1, instead of showing a python traceback.
 #[pyfunction]
-fn cli() -> PyResult<()> {
-    run(None).map_err(|e| {
+fn cli(py: Python<'_>) -> PyResult<()> {
+    run(python_argv(py)?).map_err(|e| {
         eprintln!("Error: {e:?}");
         PySystemExit::new_err(1)
     })
