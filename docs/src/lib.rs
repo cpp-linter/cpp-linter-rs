@@ -103,6 +103,9 @@ fn generate_cli_doc(metadata: HashMap<String, HashMap<String, Py<PyAny>>>) -> Py
                     out.push_str("<!-- md:flag experimental -->\n");
                 }
             }
+            if let Some(env) = arg.get_env() {
+                out.push_str(format!("<!-- md:env {} -->\n", env.to_string_lossy()).as_str());
+            }
             let default = arg.get_default_values();
             if let Some(default_value) = default.first() {
                 out.push_str(format!("<!-- md:default {:?} -->\n\n", default_value).as_str());

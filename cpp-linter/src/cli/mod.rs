@@ -81,6 +81,45 @@ pub struct Cli {
     pub commands: Option<CliCommand>,
 }
 
+/// Parse a path option, accepting an empty value.
+///
+/// clap rejects an empty path, but an environment variable set to `""`
+/// means "not given" (see [`Cli::drop_empty_values()`]).
+#[cfg(feature = "bin")]
+fn parse_optional_path(value: &str) -> Result<PathBuf, std::convert::Infallible> {
+    Ok(PathBuf::from(value))
+}
+
+#[cfg(feature = "bin")]
+impl Cli {
+    /// Treat an empty value of an optional path or git ref as not given.
+    ///
+    /// Every option can also be set with an environment variable, and a CI
+    /// workflow often sets the variable to an empty string for an option that
+    /// was left blank. That must mean the same as not giving the option, not a
+    /// path or ref named `""`.
+    pub fn drop_empty_values(&mut self) {
+        fn drop_empty(path: &mut Option<PathBuf>) {
+            if path.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
+                *path = None;
+            }
+        }
+        drop_empty(&mut self.tidy_options.database);
+        drop_empty(&mut self.feedback_options.summary_output_file);
+        drop_empty(&mut self.feedback_options.sarif_file);
+        drop_empty(&mut self.feedback_options.code_quality_file);
+        drop_empty(&mut self.feedback_options.gen_patch_path);
+        if self
+            .source_options
+            .diff_base
+            .as_ref()
+            .is_some_and(|r| r.is_empty())
+        {
+            self.source_options.diff_base = None;
+        }
+    }
+}
+
 /// A subcommand for the CLI.
 #[cfg(feature = "bin")]
 #[derive(Debug, Clone, Subcommand)]
@@ -116,7 +155,7 @@ pub struct GeneralOptions {
     ///   the cpp-linter version is printed and the program exits.
     #[cfg_attr(
         feature = "bin",
-        arg(
+        arg(env = "CPP_LINTER_CLANG_VERSION",
             short = 'V',
             long,
             default_missing_value = "CPP-LINTER-VERSION",
@@ -135,7 +174,7 @@ pub struct GeneralOptions {
     /// thread comments or file annotations.
     #[cfg_attr(
         feature = "bin",
-        arg(
+        arg(env = "CPP_LINTER_VERBOSITY",
             short = 'v',
             long,
             default_value = "info",
@@ -242,7 +281,7 @@ pub struct SourceOptions {
     /// so `.cpp, .h` is the same as `cpp,h`.
     #[cfg_attr(
         feature = "bin",
-        arg(
+        arg(env = "CPP_LINTER_EXTENSIONS",
             short,
             long,
             value_delimiter = ',',
@@ -259,7 +298,13 @@ pub struct SourceOptions {
     /// working directory. It can also be an absolute path.
     #[cfg_attr(
         feature = "bin",
-        arg(short, long, default_value = ".", help_heading = "Source options")
+        arg(
+            env = "CPP_LINTER_REPO_ROOT",
+            short,
+            long,
+            default_value = ".",
+            help_heading = "Source options"
+        )
     )]
     pub repo_root: PathBuf,
 
@@ -267,6 +312,7 @@ pub struct SourceOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
+            env = "CPP_LINTER_LINES_CHANGED_ONLY",
             short,
             long,
             default_value = "true",
@@ -291,7 +337,7 @@ pub struct SourceOptions {
     /// > https://docs.github.com/en/actions/reference/authentication-in-a-workflow).
     #[cfg_attr(
         feature = "bin",
-        arg(
+        arg(env = "CPP_LINTER_FILES_CHANGED_ONLY",
             short,
             long,
             default_value = "false",
@@ -328,6 +374,7 @@ pub struct SourceOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
+            env = "CPP_LINTER_IGNORE",
             short,
             long,
             value_delimiter = '|',
@@ -347,6 +394,7 @@ pub struct SourceOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
+            env = "CPP_LINTER_DIFF_BASE",
             short = 'b',
             long,
             value_name = "REF",
@@ -361,7 +409,12 @@ pub struct SourceOptions {
     /// Useful when used with [`--diff-base`](#-b-diff-base).
     #[cfg_attr(
         feature = "bin",
-        arg(default_value_t = false, long, help_heading = "Source options")
+        arg(
+            env = "CPP_LINTER_IGNORE_INDEX",
+            default_value_t = false,
+            long,
+            help_heading = "Source options"
+        )
     )]
     pub ignore_index: bool,
 }
@@ -389,7 +442,7 @@ pub struct FormatOptions {
     /// > clang-format are consistent.
     #[cfg_attr(
         feature = "bin",
-        arg(
+        arg(env = "CPP_LINTER_STYLE",
             short,
             long,
             default_value = "llvm",
@@ -406,6 +459,7 @@ pub struct FormatOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
+            env = "CPP_LINTER_IGNORE_FORMAT",
             short = 'M',
             long,
             value_delimiter = '|',
@@ -428,6 +482,7 @@ pub struct TidyOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
+            env = "CPP_LINTER_IGNORE_TIDY",
             short = 'D',
             long,
             value_delimiter = '|',
@@ -455,7 +510,7 @@ pub struct TidyOptions {
     ///   Add `clang-analyzer-*` to this option or to a .clang-tidy file to enable them.
     ///
     /// See also clang-tidy docs for more info.
-    #[cfg_attr(feature = "bin", arg(
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_TIDY_CHECKS",
         short = 'c',
         long,
         default_value = "boost-*,bugprone-*,performance-*,readability-*,portability-*,modernize-*,cppcoreguidelines-*",
@@ -478,6 +533,8 @@ pub struct TidyOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
+            env = "CPP_LINTER_DATABASE",
+            value_parser = parse_optional_path,
             short = 'p',
             long,
             value_name = "PATH",
@@ -495,7 +552,7 @@ pub struct TidyOptions {
     /// ```shell
     /// cpp-linter --extra-arg="-std=c++17" --extra-arg="-Wall"
     /// ```
-    #[cfg_attr(feature = "bin", arg(
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_EXTRA_ARG",
         short = 'x',
         long,
         action = ArgAction::Append,
@@ -522,7 +579,7 @@ pub struct FeedbackOptions {
     /// >
     /// > See [Authenticating with the `GITHUB_TOKEN`](
     /// > https://docs.github.com/en/actions/reference/authentication-in-a-workflow).
-    #[cfg_attr(feature = "bin", arg(
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_THREAD_COMMENTS",
         short = 't',
         long,
         default_value = "false",
@@ -540,7 +597,7 @@ pub struct FeedbackOptions {
     /// > [!IMPORTANT]
     /// > The [`--thread-comments`](#-t-thread-comments)
     /// > option also notes further implications.
-    #[cfg_attr(feature = "bin", arg(
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_NO_LGTM",
         short = 'g',
         long,
         default_value_t = true,
@@ -553,7 +610,7 @@ pub struct FeedbackOptions {
 
     /// Set this option to true or false to enable or disable the use of
     /// a workflow step summary when the run has concluded.
-    #[cfg_attr(feature = "bin", arg(
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_STEP_SUMMARY",
         short = 'w',
         long,
         default_value_t = false,
@@ -571,6 +628,8 @@ pub struct FeedbackOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
+            env = "CPP_LINTER_SUMMARY_OUTPUT_FILE",
+            value_parser = parse_optional_path,
             short = 'o',
             long,
             value_name = "PATH",
@@ -602,7 +661,13 @@ pub struct FeedbackOptions {
     /// > so scan whole files there. See [GitHub Code Scanning](code-scanning.md).
     #[cfg_attr(
         feature = "bin",
-        arg(long, value_name = "PATH", help_heading = "Feedback options",)
+        arg(
+            env = "CPP_LINTER_SARIF_FILE",
+            value_parser = parse_optional_path,
+            long,
+            value_name = "PATH",
+            help_heading = "Feedback options",
+        )
     )]
     pub sarif_file: Option<PathBuf>,
 
@@ -628,7 +693,13 @@ pub struct FeedbackOptions {
     /// > to show the findings in merge requests.
     #[cfg_attr(
         feature = "bin",
-        arg(long, value_name = "PATH", help_heading = "Feedback options",)
+        arg(
+            env = "CPP_LINTER_CODE_QUALITY_FILE",
+            value_parser = parse_optional_path,
+            long,
+            value_name = "PATH",
+            help_heading = "Feedback options",
+        )
     )]
     pub code_quality_file: Option<PathBuf>,
 
@@ -640,7 +711,7 @@ pub struct FeedbackOptions {
     /// > (error, warning, notice) in a step, and 50 in a job.
     /// > cpp-linter logs a warning when some annotations will not be shown.
     /// > The step summary and the thread comment list every finding.
-    #[cfg_attr(feature = "bin", arg(
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_FILE_ANNOTATIONS",
         short = 'a',
         long,
         default_value_t = true,
@@ -654,7 +725,7 @@ pub struct FeedbackOptions {
     ///
     /// v1's `--tidy-review` and `--format-review` are aliases of this option.
     /// It can be given more than once; reviews are enabled if any value is `true`.
-    #[cfg_attr(feature = "bin", arg(
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_PR_REVIEW",
         short = 'P',
         long,
         default_missing_value = "true",
@@ -669,7 +740,7 @@ pub struct FeedbackOptions {
 
     /// Set to `true` to prevent Pull Request reviews from
     /// approving or requesting changes.
-    #[cfg_attr(feature = "bin", arg(
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_PASSIVE_REVIEWS",
         short = 'R',
         long,
         default_value_t = false,
@@ -685,7 +756,7 @@ pub struct FeedbackOptions {
     ///
     /// The path to the generated patch file is printed in the logs and
     /// set as the output variable `fix-patch-path` in CI workflows.
-    #[cfg_attr(feature = "bin", arg(
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_GEN_PATCH",
         short = 'F',
         long,
         aliases = ["fix"],
@@ -719,6 +790,7 @@ pub struct FeedbackOptions {
             long,
             value_name = "PATH",
             env = "GEN_PATCH_PATH",
+            value_parser = parse_optional_path,
             help_heading = "Feedback options",
             verbatim_doc_comment,
         )
@@ -818,7 +890,10 @@ pub fn ignore_patterns(values: &[String]) -> Vec<&str> {
 mod test {
     #![allow(clippy::unwrap_used)]
 
-    use super::{Cli, ThreadComments, convert_extra_arg_val, ignore_patterns};
+    use super::{
+        Cli, LinesChangedOnly, RequestedVersion, ThreadComments, convert_extra_arg_val,
+        ignore_patterns,
+    };
     use clap::Parser;
 
     #[test]
@@ -951,6 +1026,70 @@ mod test {
         let args = Cli::parse_from(vec!["cpp-linter", "-t", "true", "-g", "false"]);
         assert_eq!(args.feedback_options.thread_comments, ThreadComments::On);
         assert!(!args.feedback_options.no_lgtm);
+    }
+
+    #[test]
+    fn options_from_env() {
+        let vars = [
+            ("CPP_LINTER_STYLE", ""),
+            ("CPP_LINTER_CLANG_VERSION", "18"),
+            ("CPP_LINTER_LINES_CHANGED_ONLY", "true"),
+            ("CPP_LINTER_IGNORE", "build|venv"),
+            ("CPP_LINTER_EXTRA_ARG", "-std=c++14 -Wall"),
+            ("CPP_LINTER_PR_REVIEW", "true"),
+            ("CPP_LINTER_THREAD_COMMENTS", "update"),
+            ("CPP_LINTER_DATABASE", ""),
+            ("CPP_LINTER_SARIF_FILE", ""),
+            ("CPP_LINTER_DIFF_BASE", ""),
+            ("GEN_PATCH_PATH", ""),
+        ];
+        unsafe {
+            for (name, value) in vars {
+                std::env::set_var(name, value);
+            }
+        }
+        let mut cli = Cli::parse_from(["cpp-linter", "--style=file"]);
+        unsafe {
+            for (name, _) in vars {
+                std::env::remove_var(name);
+            }
+        }
+        cli.drop_empty_values();
+        // A command line option wins over its environment variable.
+        assert_eq!(cli.format_options.style, "file");
+        assert!(matches!(
+            cli.general_options.version,
+            RequestedVersion::Requirement(_)
+        ));
+        assert!(!matches!(
+            cli.source_options.lines_changed_only,
+            LinesChangedOnly::Off
+        ));
+        assert_eq!(cli.source_options.ignore, ["build", "venv"]);
+        assert_eq!(
+            convert_extra_arg_val(&cli.tidy_options.extra_arg),
+            ["-std=c++14", "-Wall"]
+        );
+        assert!(cli.feedback_options.is_pr_review());
+        assert_eq!(cli.feedback_options.thread_comments, ThreadComments::Update);
+        // An empty path is the same as no path.
+        assert!(cli.tidy_options.database.is_none());
+        assert!(cli.feedback_options.sarif_file.is_none());
+        assert!(cli.source_options.diff_base.is_none());
+        assert!(cli.feedback_options.gen_patch_path.is_none());
+    }
+
+    #[test]
+    fn empty_env_style_disables_clang_format() {
+        unsafe {
+            std::env::set_var("CPP_LINTER_STYLE", "");
+        }
+        let cli = Cli::parse_from(["cpp-linter"]);
+        unsafe {
+            std::env::remove_var("CPP_LINTER_STYLE");
+        }
+        // An empty style is a value (clang-format is disabled), not a missing option.
+        assert_eq!(cli.format_options.style, "");
     }
 
     #[test]
