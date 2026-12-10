@@ -21,6 +21,8 @@ def on_page_markdown(markdown: str, *, page: Page, config: MkDocsConfig, files: 
             return _badge_for_permissions(args, page, files)
         elif badge_type == "default":
             return _badge_for_default(args, page, files)
+        elif badge_type == "env":
+            return _badge_for_env(args, page, files)
 
         # Otherwise, raise an error
         raise RuntimeError(f"Unknown badge type: {badge_type}")
@@ -74,6 +76,11 @@ def _badge_for_version(text: str, page: Page, files: Files):
 # Create badge for default value
 def _badge_for_default(text: str, page: Page, files: Files):
     return _badge(icon="Default", text=f"`#!yaml {text}`")
+
+
+# Create badge for the environment variable that also sets an option
+def _badge_for_env(text: str, page: Page, files: Files):
+    return _badge(icon="Env", text=f"`{text}`")
 
 
 # Create badge for required value flag
