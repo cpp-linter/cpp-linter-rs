@@ -155,7 +155,7 @@ pub struct GeneralOptions {
     ///   the cpp-linter version is printed and the program exits.
     #[cfg_attr(
         feature = "bin",
-        arg(env = "CPP_LINTER_CLANG_VERSION", 
+        arg(env = "CPP_LINTER_CLANG_VERSION",
             short = 'V',
             long,
             default_missing_value = "CPP-LINTER-VERSION",
@@ -174,7 +174,7 @@ pub struct GeneralOptions {
     /// thread comments or file annotations.
     #[cfg_attr(
         feature = "bin",
-        arg(env = "CPP_LINTER_VERBOSITY", 
+        arg(env = "CPP_LINTER_VERBOSITY",
             short = 'v',
             long,
             default_value = "info",
@@ -281,7 +281,7 @@ pub struct SourceOptions {
     /// so `.cpp, .h` is the same as `cpp,h`.
     #[cfg_attr(
         feature = "bin",
-        arg(env = "CPP_LINTER_EXTENSIONS", 
+        arg(env = "CPP_LINTER_EXTENSIONS",
             short,
             long,
             value_delimiter = ',',
@@ -337,7 +337,7 @@ pub struct SourceOptions {
     /// > https://docs.github.com/en/actions/reference/authentication-in-a-workflow).
     #[cfg_attr(
         feature = "bin",
-        arg(env = "CPP_LINTER_FILES_CHANGED_ONLY", 
+        arg(env = "CPP_LINTER_FILES_CHANGED_ONLY",
             short,
             long,
             default_value = "false",
@@ -442,7 +442,7 @@ pub struct FormatOptions {
     /// > clang-format are consistent.
     #[cfg_attr(
         feature = "bin",
-        arg(env = "CPP_LINTER_STYLE", 
+        arg(env = "CPP_LINTER_STYLE",
             short,
             long,
             default_value = "llvm",
@@ -510,7 +510,7 @@ pub struct TidyOptions {
     ///   Add `clang-analyzer-*` to this option or to a .clang-tidy file to enable them.
     ///
     /// See also clang-tidy docs for more info.
-    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_TIDY_CHECKS", 
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_TIDY_CHECKS",
         short = 'c',
         long,
         default_value = "boost-*,bugprone-*,performance-*,readability-*,portability-*,modernize-*,cppcoreguidelines-*",
@@ -551,7 +551,7 @@ pub struct TidyOptions {
     /// ```shell
     /// cpp-linter --extra-arg="-std=c++17" --extra-arg="-Wall"
     /// ```
-    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_EXTRA_ARG", 
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_EXTRA_ARG",
         short = 'x',
         long,
         action = ArgAction::Append,
@@ -578,7 +578,7 @@ pub struct FeedbackOptions {
     /// >
     /// > See [Authenticating with the `GITHUB_TOKEN`](
     /// > https://docs.github.com/en/actions/reference/authentication-in-a-workflow).
-    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_THREAD_COMMENTS", 
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_THREAD_COMMENTS",
         short = 't',
         long,
         default_value = "false",
@@ -596,7 +596,7 @@ pub struct FeedbackOptions {
     /// > [!IMPORTANT]
     /// > The [`--thread-comments`](#-t-thread-comments)
     /// > option also notes further implications.
-    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_NO_LGTM", 
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_NO_LGTM",
         short = 'g',
         long,
         default_value_t = true,
@@ -609,7 +609,7 @@ pub struct FeedbackOptions {
 
     /// Set this option to true or false to enable or disable the use of
     /// a workflow step summary when the run has concluded.
-    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_STEP_SUMMARY", 
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_STEP_SUMMARY",
         short = 'w',
         long,
         default_value_t = false,
@@ -707,7 +707,7 @@ pub struct FeedbackOptions {
     /// > (error, warning, notice) in a step, and 50 in a job.
     /// > cpp-linter logs a warning when some annotations will not be shown.
     /// > The step summary and the thread comment list every finding.
-    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_FILE_ANNOTATIONS", 
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_FILE_ANNOTATIONS",
         short = 'a',
         long,
         default_value_t = true,
@@ -721,7 +721,7 @@ pub struct FeedbackOptions {
     ///
     /// v1's `--tidy-review` and `--format-review` are aliases of this option.
     /// It can be given more than once; reviews are enabled if any value is `true`.
-    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_PR_REVIEW", 
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_PR_REVIEW",
         short = 'P',
         long,
         default_missing_value = "true",
@@ -736,7 +736,7 @@ pub struct FeedbackOptions {
 
     /// Set to `true` to prevent Pull Request reviews from
     /// approving or requesting changes.
-    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_PASSIVE_REVIEWS", 
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_PASSIVE_REVIEWS",
         short = 'R',
         long,
         default_value_t = false,
@@ -752,7 +752,7 @@ pub struct FeedbackOptions {
     ///
     /// The path to the generated patch file is printed in the logs and
     /// set as the output variable `fix-patch-path` in CI workflows.
-    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_GEN_PATCH", 
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_GEN_PATCH",
         short = 'F',
         long,
         aliases = ["fix"],
