@@ -533,7 +533,8 @@ pub struct TidyOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
-            env = "CPP_LINTER_DATABASE", value_parser = parse_optional_path,
+            env = "CPP_LINTER_DATABASE",
+            value_parser = parse_optional_path,
             short = 'p',
             long,
             value_name = "PATH",
@@ -627,7 +628,8 @@ pub struct FeedbackOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
-            env = "CPP_LINTER_SUMMARY_OUTPUT_FILE", value_parser = parse_optional_path,
+            env = "CPP_LINTER_SUMMARY_OUTPUT_FILE",
+            value_parser = parse_optional_path,
             short = 'o',
             long,
             value_name = "PATH",
@@ -660,7 +662,8 @@ pub struct FeedbackOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
-            env = "CPP_LINTER_SARIF_FILE", value_parser = parse_optional_path,
+            env = "CPP_LINTER_SARIF_FILE",
+            value_parser = parse_optional_path,
             long,
             value_name = "PATH",
             help_heading = "Feedback options",
@@ -691,7 +694,8 @@ pub struct FeedbackOptions {
     #[cfg_attr(
         feature = "bin",
         arg(
-            env = "CPP_LINTER_CODE_QUALITY_FILE", value_parser = parse_optional_path,
+            env = "CPP_LINTER_CODE_QUALITY_FILE",
+            value_parser = parse_optional_path,
             long,
             value_name = "PATH",
             help_heading = "Feedback options",
@@ -785,7 +789,8 @@ pub struct FeedbackOptions {
         arg(
             long,
             value_name = "PATH",
-            env = "GEN_PATCH_PATH", value_parser = parse_optional_path,
+            env = "GEN_PATCH_PATH",
+            value_parser = parse_optional_path,
             help_heading = "Feedback options",
             verbatim_doc_comment,
         )
