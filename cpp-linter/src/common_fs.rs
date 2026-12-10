@@ -193,6 +193,27 @@ impl FileObj {
         Ok(())
     }
 
+    /// Write this file's cached fixes (if any) to the file itself in `repo_root` (`--fix`).
+    ///
+    /// The file then has the same contents as after applying its part of the patch
+    /// that [`FileObj::maybe_append_patch()`] writes.
+    /// Returns `true` if the file was changed.
+    pub fn apply_fixes(&self, repo_root: &Path) -> Result<bool, FileObjError> {
+        let Some(patched_path) = self.patched_path.as_ref().filter(|path| path.is_file()) else {
+            return Ok(false);
+        };
+        let patched = fs::read(patched_path).map_err(FileObjError::ReadFile)?;
+        let file_path = repo_root.join(&self.name);
+        let original = fs::read(&file_path).map_err(FileObjError::ReadFile)?;
+        if patched == original {
+            return Ok(false);
+        }
+        fs::write(&file_path, patched).map_err(|e| {
+            FileObjError::ApplyFixesFailed(self.name.to_string_lossy().replace('\\', "/"), e)
+        })?;
+        Ok(true)
+    }
+
     /// Read the original and cached patched contents of this file (if any) as bytes.
     ///
     /// Files are read as bytes because they may not be UTF-8 (eg. GBK or Latin-1).
@@ -1041,6 +1062,60 @@ mod test {
             .make_suggestions_from_patch(&mut review_comments, false, repo_root.path(), &patch_path)
             .unwrap();
         assert!(review_comments.not_posted.is_empty());
+    }
+
+    /// `--fix` writes the cached fixes to the file byte for byte (here: GBK),
+    /// and leaves a file without fixes alone.
+    #[test]
+    fn apply_fixes() {
+        let repo_root = TempDir::new().unwrap();
+        let file_name = PathBuf::from("gbk.cpp");
+        let original: &[u8] = b"// \xd6\xd0\xce\xc4\nint  a;\n";
+        let patched: &[u8] = b"// \xd6\xd0\xce\xc4\nint a;\n";
+        let file_path = repo_root.path().join(&file_name);
+        fs::write(&file_path, original).unwrap();
+        let mut file_obj = FileObj::new(file_name);
+
+        // no cached fixes
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+        // the cached path is not a file
+        file_obj.patched_path = Some(repo_root.path().to_path_buf());
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+        assert_eq!(fs::read(&file_path).unwrap(), original);
+
+        let patched_file = NamedTempFile::new().unwrap();
+        fs::write(patched_file.path(), original).unwrap();
+        file_obj.patched_path = Some(patched_file.path().to_path_buf());
+        // nothing to fix
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+
+        fs::write(patched_file.path(), patched).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).unwrap());
+        assert_eq!(fs::read(&file_path).unwrap(), patched);
+        // applied once
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+
+        // the file can't be written
+        fs::write(&file_path, original).unwrap();
+        let mut perms = fs::metadata(&file_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&file_path, perms.clone()).unwrap();
+        let result = file_obj.apply_fixes(repo_root.path());
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(&file_path, perms).unwrap();
+        // (root can write a read-only file)
+        if let Err(e) = result {
+            assert!(
+                e.to_string()
+                    .starts_with("Failed to apply the fixes to gbk.cpp"),
+                "{e}"
+            );
+        }
+
+        // the file is gone
+        fs::remove_file(&file_path).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).is_err());
     }
 
     /// Patches and suggestions for a file whose last line has no line break.

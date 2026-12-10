@@ -11,7 +11,8 @@
 [database]: cli.md#-p-database
 [repo-root]: cli.md#-r-repo-root
 [pr-review]: cli.md#-p-pr-review
-[gen-patch]: cli.md#-f-gen-patch
+[gen-patch]: cli.md#-gen-patch
+[fix]: cli.md#-f-fix
 [sarif-file]: cli.md#-sarif-file
 [code-quality-file]: cli.md#-code-quality-file
 [gen-patch-path]: cli.md#-gen-patch-path
@@ -68,7 +69,6 @@ process, as they exit the command.
 |---|---|---|
 | `-d`, `--tidy-review` | [`-P`, `--pr-review`][pr-review] | v2 posts one review with suggestions from both clang-tidy and clang-format. The old names still work as aliases of `--pr-review`, so `-d true` now also enables clang-format suggestions. |
 | `-m`, `--format-review` | [`-P`, `--pr-review`][pr-review] | Same as above. `-m true` now also enables clang-tidy suggestions. |
-| `-F`, `--fix` | [`-F`, `--gen-patch`][gen-patch] | See [Fixes are written to a patch](#fixes-are-written-to-a-patch). `--fix` is kept as an alias. |
 
 The old names can still be given together, as in v1 (for example
 `--tidy-review=true --format-review=false`). Reviews are enabled if any of the given values is
@@ -111,26 +111,22 @@ v2 checks these values before it starts. `--lines-changed-only` takes `true`, `f
 `--version` takes a version requirement or a path. Any other value prints an error and exits with
 code 2, so a typo in a workflow input fails the job instead of being ignored.
 
-## Fixes are written to a patch
+## Fixes also include clang-tidy
 
-In v1, `--fix` applied clang-format fixes in place, editing the files in the working tree.
+In v1, [`-F`, `--fix`][fix] applied clang-format fixes in place, editing the files in the working
+tree. In v2, it also applies the clang-tidy fixes, like `clang-tidy --fix`. Nothing is staged or
+committed, and the changed files are listed in the log.
 
-In v2, cpp-linter never modifies the working tree. [`--gen-patch`][gen-patch] (alias `--fix`)
-writes one patch file that combines the clang-format and clang-tidy fixes. Its path is printed in
-the log and, in CI, set as the `fix-patch-path` output. By default the patch is written to
+To get the fixes as a patch instead, without changing the files, use [`--gen-patch`][gen-patch].
+It writes one patch file that combines the clang-format and clang-tidy fixes. Its path is printed
+in the log and, in CI, set as the `fix-patch-path` output. By default the patch is written to
 `.cpp-linter-cache/auto-fix.patch` in the [`--repo-root`][repo-root] folder.
 [`--gen-patch-path`][gen-patch-path] (or the `GEN_PATCH_PATH` environment variable) chooses another
-path and implies `--gen-patch`. To apply the fixes locally:
-
-```shell
-export GEN_PATCH_PATH=fixes.patch
-cpp-linter
-# The patch is only written when there are fixes.
-if [ -f "$GEN_PATCH_PATH" ]; then git apply "$GEN_PATCH_PATH"; fi
-```
+path and implies `--gen-patch`.
 
 A clang-tidy fix can also change a file that was not analyzed. Those parts are left out of the
-patch and listed as skipped in the log and in the comments, so apply them by hand.
+patch (and not applied by `--fix`), and listed as skipped in the log and in the comments,
+so apply them by hand.
 
 ## Clang tools are installed for you
 
@@ -194,7 +190,8 @@ changed environment variables, are not noticed.
 - [`--code-quality-file`][code-quality-file] writes clang-format and clang-tidy findings as a GitLab
   Code Quality report, to show them in GitLab merge requests.
 - clang-tidy results are cached, described above.
-- [`--gen-patch`][gen-patch] and [`--gen-patch-path`][gen-patch-path] produce one patch of the
-  clang-format and clang-tidy fixes, described above.
+- [`--fix`][fix] applies clang-tidy fixes too, and [`--gen-patch`][gen-patch] and
+  [`--gen-patch-path`][gen-patch-path] produce one patch of the clang-format and clang-tidy fixes,
+  described above.
 - [`--mod-sys`][mod-sys] and [`--no-mod-sys`][no-mod-sys] control whether system package managers
   may be used to install the clang tools.

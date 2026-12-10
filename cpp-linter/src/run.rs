@@ -47,6 +47,28 @@ fn is_readable_file(repo_root: &Path, file: &FileObj) -> bool {
     false
 }
 
+/// Write the fixes of every file to the file itself, and list the changed files.
+fn apply_fixes(files: &[Arc<Mutex<FileObj>>], repo_root: &Path) -> Result<()> {
+    let mut changed = vec![];
+    for file in files {
+        let file = file
+            .lock()
+            .map_err(|_| anyhow!("Mutex lock poisoned for a source file"))?;
+        if file.apply_fixes(repo_root)? {
+            changed.push(file.name.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    if changed.is_empty() {
+        log::info!("No fixes to apply.");
+    } else {
+        log::info!("Applied fixes to {} file(s):", changed.len());
+        for name in changed {
+            log::info!("  ./{name}");
+        }
+    }
+    Ok(())
+}
+
 /// This is the backend entry point for console applications.
 ///
 /// The idea here is that all functionality is implemented in Rust. However, passing
@@ -240,6 +262,12 @@ pub async fn run_main(args: Vec<String>) -> Result<()> {
         .post_feedback(&arc_files, user_inputs, clang_versions)
         .await?;
     rest_api_client.end_log_group("Posting feedback");
+    if cli.feedback_options.fix {
+        // Only now, so that the feedback above describes the files as they were.
+        rest_api_client.start_log_group("Applying fixes");
+        apply_fixes(&arc_files, &cli.source_options.repo_root)?;
+        rest_api_client.end_log_group("Applying fixes");
+    }
     if (cli.general_options.strict || env::var("PRE_COMMIT").is_ok_and(|v| v == "1"))
         && checks_failed > 0
     {
