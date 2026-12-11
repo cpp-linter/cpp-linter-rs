@@ -756,10 +756,9 @@ pub struct FeedbackOptions {
     ///
     /// The path to the generated patch file is printed in the logs and
     /// set as the output variable `fix-patch-path` in CI workflows.
+    /// The files themselves are not changed; see [`--fix`](#-f-fix) for that.
     #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_GEN_PATCH",
-        short = 'F',
         long,
-        aliases = ["fix"],
         default_value_t = false,
         default_missing_value = "true",
         num_args = 0..=1,
@@ -771,7 +770,7 @@ pub struct FeedbackOptions {
 
     /// Write the patch file of applied clang fixes to this path.
     ///
-    /// Setting this implies [`--gen-patch`](#-f-gen-patch).
+    /// Setting this implies [`--gen-patch`](#-gen-patch).
     /// A relative path is relative to the current working directory.
     /// If not set, the patch is written to `.cpp-linter-cache/auto-fix.patch`
     /// in the [`--repo-root`](#-r-repo-root) folder.
@@ -796,6 +795,28 @@ pub struct FeedbackOptions {
         )
     )]
     pub gen_patch_path: Option<PathBuf>,
+
+    /// Set to `true` to apply the clang fixes to the files, like `clang-tidy --fix`.
+    ///
+    /// The fixes are the same ones that [`--gen-patch`](#-gen-patch) writes to a patch:
+    /// clang-format fixes and clang-tidy fixes, limited by
+    /// [`--lines-changed-only`](#-l-lines-changed-only). The changed files are listed
+    /// in the log. Nothing is staged or committed, so as a pre-commit hook, the changes
+    /// are left in the working tree for review (like other hooks that fix files).
+    ///
+    /// The fixes are applied after all feedback is made, so the feedback still
+    /// describes the files as they were.
+    #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_FIX",
+        short = 'F',
+        long,
+        default_value_t = false,
+        default_missing_value = "true",
+        num_args = 0..=1,
+        action = ArgAction::Set,
+        value_parser = FalseyValueParser::new(),
+        help_heading = "Feedback options",
+    ))]
+    pub fix: bool,
 }
 
 impl FeedbackOptions {

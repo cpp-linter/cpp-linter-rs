@@ -23,6 +23,32 @@ use crate::{
     error::FileObjError,
 };
 
+/// Replace the contents of the file at `path` (or of the file a symlink at `path` points to).
+///
+/// The contents are written to a temporary file next to it first, which then replaces
+/// it, so a failed write (eg. a full disk) leaves the file as it was.
+/// A read-only file is not replaced.
+fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let target = fs::canonicalize(path)?;
+    let permissions = fs::metadata(&target)?.permissions();
+    if permissions.readonly() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
+    }
+    let mut tmp = target.clone().into_os_string();
+    tmp.push(format!(".{}.cpp-linter.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let result = fs::write(&tmp, contents)
+        .and_then(|_| fs::set_permissions(&tmp, permissions))
+        .and_then(|_| fs::rename(&tmp, &target));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// A structure to represent a file's path and line changes.
 #[derive(Debug, Clone)]
 pub struct FileObj {
@@ -191,6 +217,27 @@ impl FileObj {
         let file_name = self.name.to_string_lossy().replace("\\", "/");
         Self::append_patch(&file_name, &contents, &input, &diff, patch_path)?;
         Ok(())
+    }
+
+    /// Write this file's cached fixes (if any) to the file itself in `repo_root` (`--fix`).
+    ///
+    /// The file then has the same contents as after applying its part of the patch
+    /// that [`FileObj::maybe_append_patch()`] writes.
+    /// Returns `true` if the file was changed.
+    pub fn apply_fixes(&self, repo_root: &Path) -> Result<bool, FileObjError> {
+        let Some(patched_path) = self.patched_path.as_ref().filter(|path| path.is_file()) else {
+            return Ok(false);
+        };
+        let patched = fs::read(patched_path).map_err(FileObjError::ReadFile)?;
+        let file_path = repo_root.join(&self.name);
+        let original = fs::read(&file_path).map_err(FileObjError::ReadFile)?;
+        if patched == original {
+            return Ok(false);
+        }
+        write_atomically(&file_path, &patched).map_err(|e| {
+            FileObjError::ApplyFixesFailed(self.name.to_string_lossy().replace('\\', "/"), e)
+        })?;
+        Ok(true)
     }
 
     /// Read the original and cached patched contents of this file (if any) as bytes.
@@ -1041,6 +1088,81 @@ mod test {
             .make_suggestions_from_patch(&mut review_comments, false, repo_root.path(), &patch_path)
             .unwrap();
         assert!(review_comments.not_posted.is_empty());
+    }
+
+    /// `--fix` writes the cached fixes to the file byte for byte (here: GBK),
+    /// and leaves a file without fixes alone.
+    #[test]
+    fn apply_fixes() {
+        let repo_root = TempDir::new().unwrap();
+        let file_name = PathBuf::from("gbk.cpp");
+        let original: &[u8] = b"// \xd6\xd0\xce\xc4\nint  a;\n";
+        let patched: &[u8] = b"// \xd6\xd0\xce\xc4\nint a;\n";
+        let file_path = repo_root.path().join(&file_name);
+        fs::write(&file_path, original).unwrap();
+        let mut file_obj = FileObj::new(file_name);
+
+        // no cached fixes
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+        // the cached path is not a file
+        file_obj.patched_path = Some(repo_root.path().to_path_buf());
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+        assert_eq!(fs::read(&file_path).unwrap(), original);
+
+        let patched_file = NamedTempFile::new().unwrap();
+        fs::write(patched_file.path(), original).unwrap();
+        file_obj.patched_path = Some(patched_file.path().to_path_buf());
+        // nothing to fix
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+
+        fs::write(patched_file.path(), patched).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).unwrap());
+        assert_eq!(fs::read(&file_path).unwrap(), patched);
+        // applied once
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+
+        // a read-only file is not replaced
+        fs::write(&file_path, original).unwrap();
+        let mut perms = fs::metadata(&file_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&file_path, perms.clone()).unwrap();
+        let result = file_obj.apply_fixes(repo_root.path());
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(&file_path, perms).unwrap();
+        let message = result.unwrap_err().to_string();
+        assert!(
+            message.starts_with("Failed to apply the fixes to gbk.cpp"),
+            "{message}"
+        );
+        assert_eq!(fs::read(&file_path).unwrap(), original);
+
+        // the new contents can't be written (the temporary file's path is a folder),
+        // so the file is left as it was
+        let tmp = repo_root
+            .path()
+            .join(format!("gbk.cpp.{}.cpp-linter.tmp", std::process::id()));
+        fs::create_dir(&tmp).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).is_err());
+        assert_eq!(fs::read(&file_path).unwrap(), original);
+        fs::remove_dir(&tmp).unwrap();
+
+        // a symlink is kept, and the file it points to is fixed
+        #[cfg(unix)]
+        {
+            let link_name = PathBuf::from("link.cpp");
+            std::os::unix::fs::symlink(&file_path, repo_root.path().join(&link_name)).unwrap();
+            let mut link_obj = FileObj::new(link_name.clone());
+            link_obj.patched_path = file_obj.patched_path.clone();
+            assert!(link_obj.apply_fixes(repo_root.path()).unwrap());
+            let link_path = repo_root.path().join(&link_name);
+            assert!(fs::symlink_metadata(&link_path).unwrap().is_symlink());
+            assert_eq!(fs::read(&file_path).unwrap(), patched);
+        }
+
+        // the file is gone
+        fs::remove_file(&file_path).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).is_err());
     }
 
     /// Patches and suggestions for a file whose last line has no line break.

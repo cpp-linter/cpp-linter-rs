@@ -29,6 +29,10 @@ pub enum FileObjError {
     /// Error when failing to write to the patch file.
     #[error("Failed to write to the patch file: {0}")]
     WritePatchFailed(#[source] std::io::Error),
+
+    /// Error when failing to write the fixes to the file itself (`--fix`).
+    #[error("Failed to apply the fixes to {0}: {1}")]
+    ApplyFixesFailed(String, #[source] std::io::Error),
 }
 
 /// Errors related to the REST client used for posting feedback and special logging.
