@@ -1105,13 +1105,13 @@ mod test {
         perms.set_readonly(false);
         fs::set_permissions(&file_path, perms).unwrap();
         // (root can write a read-only file)
-        if let Err(e) = result {
-            assert!(
-                e.to_string()
-                    .starts_with("Failed to apply the fixes to gbk.cpp"),
-                "{e}"
-            );
-        }
+        let message = result.err().map(|e| e.to_string());
+        assert!(
+            message
+                .as_ref()
+                .is_none_or(|m| m.starts_with("Failed to apply the fixes to gbk.cpp")),
+            "{message:?}"
+        );
 
         // the file is gone
         fs::remove_file(&file_path).unwrap();

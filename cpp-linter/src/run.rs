@@ -7,7 +7,7 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 // non-std crates
@@ -48,14 +48,22 @@ fn is_readable_file(repo_root: &Path, file: &FileObj) -> bool {
 }
 
 /// Write the fixes of every file to the file itself, and list the changed files.
+///
+/// A file that can't be fixed is logged and does not stop the others.
+/// Then the first such error is returned, after the changed files are listed.
 fn apply_fixes(files: &[Arc<Mutex<FileObj>>], repo_root: &Path) -> Result<()> {
     let mut changed = vec![];
+    let mut first_error = None;
     for file in files {
-        let file = file
-            .lock()
-            .map_err(|_| anyhow!("Mutex lock poisoned for a source file"))?;
-        if file.apply_fixes(repo_root)? {
-            changed.push(file.name.to_string_lossy().replace('\\', "/"));
+        // A poisoned lock still holds a complete `FileObj`.
+        let file = file.lock().unwrap_or_else(PoisonError::into_inner);
+        match file.apply_fixes(repo_root) {
+            Ok(true) => changed.push(file.name.to_string_lossy().replace('\\', "/")),
+            Ok(false) => {}
+            Err(e) => {
+                log::error!("{e}");
+                first_error.get_or_insert(e);
+            }
         }
     }
     if changed.is_empty() {
@@ -66,7 +74,10 @@ fn apply_fixes(files: &[Arc<Mutex<FileObj>>], repo_root: &Path) -> Result<()> {
             log::info!("  ./{name}");
         }
     }
-    Ok(())
+    match first_error {
+        Some(e) => Err(e.into()),
+        None => Ok(()),
+    }
 }
 
 /// This is the backend entry point for console applications.
@@ -280,10 +291,15 @@ pub async fn run_main(args: Vec<String>) -> Result<()> {
 pub(crate) mod test {
     #![allow(clippy::unwrap_used)]
 
-    use super::run_main;
+    use super::{apply_fixes, run_main};
+    use crate::common_fs::FileObj;
     use crate::{cli::ClangParams, test_common::setup_tmp_workspace};
     use clang_tools_manager::logger::is_log_to_stderr;
     use std::env;
+    use std::{
+        path::PathBuf,
+        sync::{Arc, Mutex},
+    };
 
     /// helper to avoid writing to the same GITHUB_OUTPUT file in parallel-running tests.
     fn setup_tmp_gh_out_path() -> tempfile::NamedTempFile {
@@ -295,6 +311,30 @@ pub(crate) mod test {
             );
         }
         gh_out_path
+    }
+
+    // A file that can't be fixed doesn't stop the others, and its error is returned.
+    #[test]
+    fn apply_fixes_continues_after_an_error() {
+        let repo_root = tempfile::TempDir::new().unwrap();
+        let cache = tempfile::TempDir::new().unwrap();
+        let mut files = vec![];
+        for name in ["a.cpp", "b.cpp"] {
+            let patched = cache.path().join(name);
+            std::fs::write(&patched, "int a;\n").unwrap();
+            let mut file = FileObj::new(PathBuf::from(name));
+            file.patched_path = Some(patched);
+            files.push(Arc::new(Mutex::new(file)));
+        }
+        // a.cpp is missing, b.cpp needs a fix
+        std::fs::write(repo_root.path().join("b.cpp"), "int  a;\n").unwrap();
+        let result = apply_fixes(&files, repo_root.path());
+        assert!(result.is_err());
+        assert_eq!(
+            std::fs::read_to_string(repo_root.path().join("b.cpp")).unwrap(),
+            "int a;\n"
+        );
+        assert!(apply_fixes(&files[1..], repo_root.path()).is_ok());
     }
 
     #[tokio::test]

@@ -52,7 +52,8 @@ fn fix_matches_patch() {
     run(with_patch.path(), "--gen-patch-path=fixes.patch");
     let applied = Command::new("git")
         .current_dir(with_patch.path())
-        .args(["apply", "fixes.patch"])
+        // keep the line endings of the patch (Git for Windows may convert them to CRLF)
+        .args(["-c", "core.autocrlf=false", "apply", "fixes.patch"])
         .output()
         .unwrap();
     assert!(applied.status.success(), "{applied:?}");
