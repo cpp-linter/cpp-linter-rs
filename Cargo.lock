@@ -900,9 +900,9 @@ dependencies = [
 
 [[package]]
 name = "git-bot-feedback"
-version = "0.12.5"
+version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c82521db863f4df4dd79ca88fc41cd77d93f215e1104b09db2a58a19b0394cb0"
+checksum = "bd057164fe4d21e23161af1badb4ae54e084df30a27708083e3d56a54310e22c"
 dependencies = [
  "async-trait",
  "chrono",
