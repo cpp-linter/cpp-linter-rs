@@ -45,13 +45,16 @@ words:
   - flate
   - fontawesome
   - forgejo
+  - getattr
   - gitea
   - gitmodules
   - gnueabi
   - gnueabihf
   - htmltitle
   - hustcer
+  - imacros
   - imara
+  - includeforced
   - inlinehilite
   - interner
   - iomanip
@@ -125,6 +128,7 @@ words:
   - Shen
   - shenxianpeng
   - showformat
+  - sigpipe
   - splitn
   - SRCROOT
   - startswith
@@ -143,6 +147,7 @@ words:
   - venv
   - Werror
   - winget
+  - Xclang
   - Xianpeng
   - yarnrc
   - zigbuild

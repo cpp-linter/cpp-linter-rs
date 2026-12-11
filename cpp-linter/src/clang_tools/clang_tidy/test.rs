@@ -844,7 +844,7 @@ fn tidy_stale_fixes_not_removable() {
     fs::create_dir_all(
         clang_params
             .get_cache_path()
-            .join("demo/demo.cpp.fixes.yml"),
+            .join(format!("demo/demo.cpp.{}.fixes.yml", std::process::id())),
     )
     .unwrap();
     let file = Mutex::new(FileObj::new(PathBuf::from("demo/demo.cpp")));

@@ -1,6 +1,6 @@
 {
   "name": "@cpp-linter/cpp-linter",
-  "version": "2.0.0-rc.29",
+  "version": "2.0.0-rc.30",
   "main": "index.js",
   "types": "index.d.ts",
   "napi": {
@@ -23,7 +23,7 @@
   "devDependencies": {
     "@napi-rs/cli": "3.10.12",
     "ava": "^8.4.0",
-    "oxlint": "^1.93.0"
+    "oxlint": "^1.94.0"
   },
   "ava": {
     "timeout": "3m"

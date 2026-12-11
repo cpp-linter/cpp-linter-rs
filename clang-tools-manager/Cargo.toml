@@ -1,6 +1,6 @@
 [package]
 name = "clang-tools-manager"
-version = "0.4.0"
+version = "0.4.1"
 description = "A utility for installing specific versions of clang-format and clang-tidy, used by cpp-linter."
 readme = "README.md"
 keywords = ["clang-tidy", "clang-format", "cpp-linter"]
@@ -42,6 +42,9 @@ url = "2.5.8"
 which = "8.0.6"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2.191", optional = true }
+
 [dev-dependencies]
 mockito = { workspace = true }
 reqwest = { workspace = true, features = ["default-tls"] }
@@ -49,7 +52,7 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [features]
-bin = ["dep:clap", "dep:tokio", "tokio/rt-multi-thread", "reqwest/default-tls", "dep:anyhow", "dep:colored"]
+bin = ["dep:clap", "dep:tokio", "tokio/rt-multi-thread", "reqwest/default-tls", "dep:anyhow", "dep:colored", "dep:libc"]
 
 [build-dependencies]
 serde = { workspace = true }

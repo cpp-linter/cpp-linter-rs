@@ -171,12 +171,29 @@ the current working directory, not against [`--repo-root`][repo-root].
 
 With the default `--repo-root` of `.`, nothing changes.
 
+## clang-tidy results are cached
+
+v2 keeps each file's clang-tidy results in `.cpp-linter-cache/tidy/`, in the
+[`--repo-root`][repo-root] folder. The next run reuses them if nothing that could change them has
+changed: the clang-tidy version, its arguments (including the changed lines), the compilation
+database, the `.clang-tidy` and `.clang-format` files, the file itself and every header it
+includes. Only the other files run clang-tidy again, so a second run is much faster.
+
+To reuse the results in CI, keep the `.cpp-linter-cache` folder between runs, for example with
+the CI's cache feature. Delete the folder to start over.
+
+The cache is not used if the compilation database uses the MSVC driver (`clang-cl` or `cl.exe`),
+or forces a header in with `-include` or `-imacros` without a precompiled header.
+A new header that hides another one on the include path or that `__has_include` looked for, and
+changed environment variables, are not noticed.
+
 ## New in v2
 
 - [`--sarif-file`][sarif-file] writes clang-tidy diagnostics as a SARIF 2.1.0 file, for example to
   upload to GitHub code scanning.
 - [`--code-quality-file`][code-quality-file] writes clang-format and clang-tidy findings as a GitLab
   Code Quality report, to show them in GitLab merge requests.
+- clang-tidy results are cached, described above.
 - [`--gen-patch`][gen-patch] and [`--gen-patch-path`][gen-patch-path] produce one patch of the
   clang-format and clang-tidy fixes, described above.
 - [`--mod-sys`][mod-sys] and [`--no-mod-sys`][no-mod-sys] control whether system package managers

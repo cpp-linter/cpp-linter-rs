@@ -68,6 +68,7 @@ fn is_readable_file(repo_root: &Path, file: &FileObj) -> bool {
 /// because it is not configured to handle positional arguments.
 pub async fn run_main(args: Vec<String>) -> Result<()> {
     let mut cli = Cli::parse_from(args);
+    cli.drop_empty_values();
 
     if matches!(cli.commands, Some(CliCommand::Version))
         || cli.general_options.version == RequestedVersion::NoValue

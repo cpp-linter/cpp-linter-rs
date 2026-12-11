@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- markdownlint-disable MD024 -->
 
+## [2.0.0-rc.30] - 2026-12-08
+
+### <!-- 4 --> 🛠️ Fixed
+
+- Count files that clang-tidy did not analyze as failed checks by @shenxianpeng in [#619](https://github.com/cpp-linter/cpp-linter-rs/pull/619)
+- Add `const` only once when two clang-tidy checks make a pointer parameter const by @shenxianpeng in [#620](https://github.com/cpp-linter/cpp-linter-rs/pull/620)
+- Exit quietly when stdout is closed early by @shenxianpeng in [#631](https://github.com/cpp-linter/cpp-linter-rs/pull/631)
+- Cache clang-tidy results by @shenxianpeng in [#626](https://github.com/cpp-linter/cpp-linter-rs/pull/626)
+
+### <!-- 6 --> 📦 Dependency updates
+
+- Bump the cargo group with 7 updates by @dependabot[bot] in [#623](https://github.com/cpp-linter/cpp-linter-rs/pull/623)
+
+### <!-- 7 -->🚦 Tests
+
+- Cover the rest of the clang-tidy cache by @shenxianpeng in [#633](https://github.com/cpp-linter/cpp-linter-rs/pull/633)
+
+### <!-- 8 --> 📝 Documentation
+
+- Refresh the README previews with the current status marks by @shenxianpeng in [#630](https://github.com/cpp-linter/cpp-linter-rs/pull/630)
+
+[2.0.0-rc.30]: https://github.com/cpp-linter/cpp-linter-rs/compare/cpp-linter/v2.0.0-rc.29...cpp-linter/v2.0.0-rc.30
+
+Full commit diff: [`cpp-linter/v2.0.0-rc.29...cpp-linter/v2.0.0-rc.30`][2.0.0-rc.30]
+
 ## [2.0.0-rc.29] - 2026-11-28
 
 ### <!-- 1 --> 🚀 Added
