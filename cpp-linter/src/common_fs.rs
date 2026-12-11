@@ -23,6 +23,32 @@ use crate::{
     error::FileObjError,
 };
 
+/// Replace the contents of the file at `path` (or of the file a symlink at `path` points to).
+///
+/// The contents are written to a temporary file next to it first, which then replaces
+/// it, so a failed write (eg. a full disk) leaves the file as it was.
+/// A read-only file is not replaced.
+fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let target = fs::canonicalize(path)?;
+    let permissions = fs::metadata(&target)?.permissions();
+    if permissions.readonly() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
+    }
+    let mut tmp = target.clone().into_os_string();
+    tmp.push(format!(".{}.cpp-linter.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let result = fs::write(&tmp, contents)
+        .and_then(|_| fs::set_permissions(&tmp, permissions))
+        .and_then(|_| fs::rename(&tmp, &target));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// A structure to represent a file's path and line changes.
 #[derive(Debug, Clone)]
 pub struct FileObj {
@@ -208,7 +234,7 @@ impl FileObj {
         if patched == original {
             return Ok(false);
         }
-        fs::write(&file_path, patched).map_err(|e| {
+        write_atomically(&file_path, &patched).map_err(|e| {
             FileObjError::ApplyFixesFailed(self.name.to_string_lossy().replace('\\', "/"), e)
         })?;
         Ok(true)
@@ -1095,7 +1121,7 @@ mod test {
         // applied once
         assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
 
-        // the file can't be written
+        // a read-only file is not replaced
         fs::write(&file_path, original).unwrap();
         let mut perms = fs::metadata(&file_path).unwrap().permissions();
         perms.set_readonly(true);
@@ -1104,14 +1130,35 @@ mod test {
         #[allow(clippy::permissions_set_readonly_false)]
         perms.set_readonly(false);
         fs::set_permissions(&file_path, perms).unwrap();
-        // (root can write a read-only file)
-        let message = result.err().map(|e| e.to_string());
+        let message = result.unwrap_err().to_string();
         assert!(
-            message
-                .as_ref()
-                .is_none_or(|m| m.starts_with("Failed to apply the fixes to gbk.cpp")),
-            "{message:?}"
+            message.starts_with("Failed to apply the fixes to gbk.cpp"),
+            "{message}"
         );
+        assert_eq!(fs::read(&file_path).unwrap(), original);
+
+        // the new contents can't be written (the temporary file's path is a folder),
+        // so the file is left as it was
+        let tmp = repo_root
+            .path()
+            .join(format!("gbk.cpp.{}.cpp-linter.tmp", std::process::id()));
+        fs::create_dir(&tmp).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).is_err());
+        assert_eq!(fs::read(&file_path).unwrap(), original);
+        fs::remove_dir(&tmp).unwrap();
+
+        // a symlink is kept, and the file it points to is fixed
+        #[cfg(unix)]
+        {
+            let link_name = PathBuf::from("link.cpp");
+            std::os::unix::fs::symlink(&file_path, repo_root.path().join(&link_name)).unwrap();
+            let mut link_obj = FileObj::new(link_name.clone());
+            link_obj.patched_path = file_obj.patched_path.clone();
+            assert!(link_obj.apply_fixes(repo_root.path()).unwrap());
+            let link_path = repo_root.path().join(&link_name);
+            assert!(fs::symlink_metadata(&link_path).unwrap().is_symlink());
+            assert_eq!(fs::read(&file_path).unwrap(), patched);
+        }
 
         // the file is gone
         fs::remove_file(&file_path).unwrap();
