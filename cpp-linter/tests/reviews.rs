@@ -143,7 +143,12 @@ async fn setup(lib_root: &Path, tmp_dir: &TempDir, test_params: &TestParams) -> 
 
     let reviews_endpoint = format!("/repos/{REPO}/pulls/{PR}/reviews");
 
-    if test_params.pr_state != "closed" && !test_params.bad_pr_info && !test_params.is_fork {
+    // Existing reviews are left alone on a draft PR (as on a closed one).
+    if test_params.pr_state != "closed"
+        && !test_params.pr_draft
+        && !test_params.bad_pr_info
+        && !test_params.is_fork
+    {
         let mut mock = server
             .mock("GET", reviews_endpoint.as_str())
             .match_header("Accept", "application/vnd.github.raw+json")
@@ -180,6 +185,7 @@ async fn setup(lib_root: &Path, tmp_dir: &TempDir, test_params: &TestParams) -> 
     } else if !test_params.fail_get_existing_reviews
         && !test_params.bad_existing_reviews
         && test_params.pr_state != "closed"
+        && !test_params.pr_draft
         && !test_params.bad_pr_info
         && !test_params.is_fork
     {
