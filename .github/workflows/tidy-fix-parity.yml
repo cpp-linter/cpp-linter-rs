@@ -7,6 +7,8 @@ name: clang-tidy fix parity
 on:
   schedule:
     - cron: "23 4 * * 1" # Mondays
+  push: # TEMP, removed before the PR
+    branches: [claude/project-thread-oo6fzb-parity]
   workflow_dispatch:
     inputs:
       cpp-linter-ref:
