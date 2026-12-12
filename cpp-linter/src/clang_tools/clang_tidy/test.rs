@@ -672,11 +672,6 @@ Diagnostics:
           Offset:          7
           Length:          3
           ReplacementText: "auto\nx"
-        # an overlapping fix is ignored
-        - FilePath:        '{target}'
-          Offset:          8
-          Length:          1
-          ReplacementText: 'overlap'
     Level:           Warning
     BuildDirectory:  '{build_dir}'
   # a fix with an out-of-bounds part is ignored, with its part for another file
@@ -700,6 +695,23 @@ Diagnostics:
           ReplacementText: 'nope'
     Level:           Warning
     BuildDirectory:  '{build_dir}'
+  # a fix that overlaps another fix is ignored, with its part for another file
+  - DiagnosticName:  readability-identifier-naming
+    DiagnosticMessage:
+      Message:         'an overlapping fix'
+      FilePath:        '{target}'
+      FileOffset:      8
+      Replacements:
+        - FilePath:        '{target}'
+          Offset:          8
+          Length:          1
+          ReplacementText: 'overlap'
+        - FilePath:        'fix.h'
+          Offset:          8
+          Length:          1
+          ReplacementText: 'nope'
+    Level:           Warning
+    BuildDirectory:  '{build_dir}'
 ...
 "#,
         build_dir = target
@@ -714,7 +726,7 @@ fn apply_exported_fixes() {
     let target = tmp.path().join("demo.cpp");
     let content = b"line\n  int y;\n";
     let fixes: ExportedFixes = serde_saphyr::from_str(&dummy_fixes(&target)).unwrap();
-    assert_eq!(fixes.diagnostics.len(), 2);
+    assert_eq!(fixes.diagnostics.len(), 3);
     let mut notes = vec![dummy_note("demo.cpp", vec![])];
     notes[0].line = 2;
     let mut logs = vec![];
@@ -725,8 +737,11 @@ fn apply_exported_fixes() {
     let messages = logs.into_iter().map(|(_, msg)| msg).collect::<Vec<_>>();
     assert_eq!(messages.len(), 2, "{messages:#?}");
     assert!(messages[0].contains("out of bounds"));
-    assert!(messages[1].contains("overlaps"));
-    // the fix with an out-of-bounds part is not applied at all
+    assert!(
+        messages[1].contains("readability-identifier-naming because it overlaps"),
+        "{messages:#?}"
+    );
+    // the fixes with an out-of-bounds or overlapping part are not applied at all
     assert!(tidy_fixes.own.iter().all(|(id, _)| *id == 0));
     assert_eq!(
         tidy_fixes.fixed,

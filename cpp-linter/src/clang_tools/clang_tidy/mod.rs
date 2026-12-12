@@ -533,6 +533,30 @@ fn apply_fixes<'a>(
             });
         }
     }
+    // A fix that would be skipped because it overlaps another fix is not applied at all,
+    // so no part of it changes another file. clang-tidy already discards conflicting
+    // fixes before exporting them, so this is only a safeguard.
+    let own = tidy_fixes.own.iter().map(|(_, r)| r).collect::<Vec<_>>();
+    let mut overlapping = arrange(&own, content.len())
+        .into_iter()
+        .filter(|(_, verdict)| *verdict == Verdict::Overlaps)
+        .map(|(index, _)| tidy_fixes.own[index].0)
+        .collect::<Vec<_>>();
+    if !overlapping.is_empty() {
+        overlapping.sort_unstable();
+        overlapping.dedup();
+        for id in &overlapping {
+            logs.push((
+                log::Level::Warn,
+                format!(
+                    "Skipping the fix for {} because it overlaps another fix in {}",
+                    fixes.diagnostics[*id].diagnostic_name,
+                    paths.target.to_string_lossy(),
+                ),
+            ));
+        }
+        tidy_fixes.drop_diagnostics(&overlapping, notes);
+    }
     let own = tidy_fixes
         .own
         .iter()
@@ -679,51 +703,85 @@ pub(super) fn patch_content(
     file: &Path,
     logs: &mut Vec<(log::Level, String)>,
 ) -> Vec<u8> {
-    let mut replacements = replacements.iter().collect::<Vec<_>>();
-    // a stable sort keeps clang-tidy's order of fixes at the same offset
-    replacements.sort_by_key(|r| (r.offset, r.length > 0));
+    let replacements = replacements.iter().collect::<Vec<_>>();
     let mut patched = Vec::with_capacity(content.len());
     // the ranges of the applied fixes' text in `patched`
     let mut edits = vec![];
     let mut cursor = 0;
-    let mut last: Option<&Replacement> = None;
-    for replacement in replacements {
-        if replacement.length > 0 && last == Some(replacement) {
-            continue;
-        }
-        if replacement
-            .offset
-            .checked_add(replacement.length)
-            .is_none_or(|end| end > content.len())
-        {
-            logs.push((
+    for (index, verdict) in arrange(&replacements, content.len()) {
+        let replacement = replacements[index];
+        match verdict {
+            Verdict::Duplicate => {}
+            Verdict::OutOfBounds => logs.push((
                 log::Level::Warn,
                 format!(
                     "Skipping a fix that is out of bounds of {}: {replacement:?}",
                     file.to_string_lossy(),
                 ),
-            ));
-            continue;
-        }
-        if replacement.offset < cursor {
-            logs.push((
+            )),
+            Verdict::Overlaps => logs.push((
                 log::Level::Warn,
                 format!(
                     "Skipping a fix that overlaps another fix in {}: {replacement:?}",
                     file.to_string_lossy(),
                 ),
-            ));
-            continue;
+            )),
+            Verdict::Apply => {
+                patched.extend_from_slice(&content[cursor..replacement.offset]);
+                let start = patched.len();
+                patched.extend_from_slice(replacement.text.as_bytes());
+                edits.push(start..patched.len());
+                cursor = replacement.offset + replacement.length;
+            }
         }
-        patched.extend_from_slice(&content[cursor..replacement.offset]);
-        let start = patched.len();
-        patched.extend_from_slice(replacement.text.as_bytes());
-        edits.push(start..patched.len());
-        cursor = replacement.offset + replacement.length;
-        last = Some(replacement);
     }
     patched.extend_from_slice(&content[cursor..]);
     cleanup::cleanup(patched, &edits)
+}
+
+/// What [`patch_content()`] does with a replacement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Apply,
+    /// The same replacement of text was just applied.
+    Duplicate,
+    OutOfBounds,
+    /// The replacement overlaps a replacement that is applied.
+    Overlaps,
+}
+
+/// Decide how [`patch_content()`] applies `replacements` to a file of `len` bytes.
+///
+/// Returns the indices of the `replacements` in the order they are applied, each
+/// with its [`Verdict`].
+fn arrange(replacements: &[&Replacement], len: usize) -> Vec<(usize, Verdict)> {
+    let mut order = (0..replacements.len()).collect::<Vec<_>>();
+    // a stable sort keeps clang-tidy's order of fixes at the same offset
+    order.sort_by_key(|i| (replacements[*i].offset, replacements[*i].length > 0));
+    let mut cursor = 0;
+    let mut last: Option<&Replacement> = None;
+    order
+        .into_iter()
+        .map(|index| {
+            let replacement = replacements[index];
+            let verdict = if replacement.length > 0 && last == Some(replacement) {
+                Verdict::Duplicate
+            } else if replacement
+                .offset
+                .checked_add(replacement.length)
+                .is_none_or(|end| end > len)
+            {
+                Verdict::OutOfBounds
+            } else if replacement.offset < cursor {
+                Verdict::Overlaps
+            } else {
+                cursor = replacement.offset + replacement.length;
+                last = Some(replacement);
+                Verdict::Apply
+            };
+            (index, verdict)
+        })
+        .collect()
 }
 
 /// Write the `patched` content of a `file` to the cache.

@@ -92,6 +92,32 @@ pub struct FixedLine {
     pub line: u32,
 }
 
+impl TidyFixes {
+    /// Drop the fixes of the diagnostics with the given `ids`, and the lines that only
+    /// those fixes changed from the `notes`.
+    pub(super) fn drop_diagnostics(&mut self, ids: &[usize], notes: &mut [TidyNotification]) {
+        unfix_lines(notes, &self.fixed, ids);
+        self.own.retain(|(id, _)| !ids.contains(id));
+        self.others.retain(|fix| !ids.contains(&fix.id));
+        self.fixed.retain(|line| !ids.contains(&line.id));
+    }
+}
+
+/// Remove the lines from the `notes` that only the fixes of the diagnostics with the
+/// given `ids` changed (according to the `fixed` lines).
+fn unfix_lines(notes: &mut [TidyNotification], fixed: &[FixedLine], ids: &[usize]) {
+    for note in notes {
+        let credits = fixed
+            .iter()
+            .filter(|f| f.is_about(note))
+            .collect::<Vec<_>>();
+        note.fixed_lines.retain(|line| {
+            let mut credits = credits.iter().filter(|f| f.line == *line).peekable();
+            credits.peek().is_none() || credits.any(|f| !ids.contains(&f.id))
+        });
+    }
+}
+
 impl FixedLine {
     pub(super) fn new(id: usize, note: &TidyNotification, line: u32) -> Self {
         Self {
@@ -324,13 +350,22 @@ pub fn apply_other_file_fixes(
         };
         // the parts of one diagnostic's fix are next to each other
         for parts in fixes.others.chunk_by(|a, b| a.id == b.id) {
-            let mut accepted = vec![];
+            let mut accepted: Vec<(usize, u32, &OtherFileFix)> = vec![];
             let mut rejected = None;
             for fix in parts {
                 let verdict = match analyzed.find(&fix.path) {
                     None => Err(Rejection::NotAnalyzed),
                     Some(index) => analyzed.check(index, fix, clang_params)?.and_then(|line| {
                         let own = kept_own_fixes(tidy_fixes, &known_dropped, index);
+                        // also check the parts of this fix accepted before
+                        let staged = accepted
+                            .iter()
+                            .filter(|(i, ..)| *i == index)
+                            .map(|(.., part)| &part.replacement)
+                            .collect::<Vec<_>>();
+                        if staged.iter().any(|r| overlaps(r, &fix.replacement)) {
+                            return Err(Rejection::Overlaps);
+                        }
                         pending
                             .get(&index)
                             .map_or_else(
@@ -396,17 +431,7 @@ pub fn apply_other_file_fixes(
         let Some(advice) = file.tidy_advice.as_mut() else {
             continue;
         };
-        for note in &mut advice.notes {
-            let credits = fixes
-                .fixed
-                .iter()
-                .filter(|f| f.is_about(note))
-                .collect::<Vec<_>>();
-            note.fixed_lines.retain(|line| {
-                let mut credits = credits.iter().filter(|f| f.line == *line).peekable();
-                credits.peek().is_none() || credits.any(|f| !ids.contains(&f.id))
-            });
-        }
+        unfix_lines(&mut advice.notes, &fixes.fixed, ids);
     }
     // patch the files that get fixes from other files, and the files that lose a fix
     let mut indices = pending.keys().copied().collect::<Vec<_>>();

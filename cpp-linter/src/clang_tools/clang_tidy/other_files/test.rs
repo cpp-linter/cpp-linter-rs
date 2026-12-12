@@ -875,3 +875,37 @@ fn accepted_fix_keeps_fixed_line() {
     );
     assert_eq!(header_notes(&files[1])[0].fixed_lines, vec![2]);
 }
+
+/// Parts of one fix that overlap each other in another file are not applied.
+#[test]
+fn overlapping_parts_of_one_fix() {
+    let tmp = workspace();
+    let clang_params = ClangParams {
+        repo_root: tmp.path().to_path_buf(),
+        gen_patch: true,
+        ..Default::default()
+    };
+    let mut source = FileObj::new(PathBuf::from("fix.cpp"));
+    source.tidy_advice = Some(TidyAdvice {
+        notes: vec![source_note()],
+        ..Default::default()
+    });
+    let files = as_files(vec![source, FileObj::new(PathBuf::from("fix.h"))]);
+    // the fix replaces `int` in the header, and inserts inside it
+    let mut inside = header_fix(tmp.path());
+    inside.replacement.offset += 1;
+    let fixes = TidyFixes {
+        others: vec![replace_int(tmp.path(), "long"), inside],
+        ..Default::default()
+    };
+    let mut logs = vec![vec![], vec![]];
+    apply_other_file_fixes(&files, &[(0, fixes)], &clang_params, &mut logs).unwrap();
+    assert_eq!(patched(&files[1]), None);
+    assert!(
+        messages(&logs[0])[0].ends_with("overlaps another fix for that file"),
+        "{logs:#?}"
+    );
+    let file = files[0].lock().unwrap();
+    let notes = &file.tidy_advice.as_ref().unwrap().notes;
+    assert_eq!(notes[0].skipped_fixes.len(), 1);
+}
