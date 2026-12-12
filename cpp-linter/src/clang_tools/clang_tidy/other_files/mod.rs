@@ -22,7 +22,7 @@ use super::{
 use crate::{cli::ClangParams, common_fs::FileObj, error::ClangCaptureError};
 
 /// A text replacement in a file's original content.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Replacement {
     /// The byte offset where the replaced text starts.
     pub offset: usize,
@@ -49,6 +49,9 @@ pub struct OtherFileFix {
     pub path: PathBuf,
     /// The name of the diagnostic that suggested the fix.
     pub diagnostic: String,
+    /// Identifies the diagnostic (in the analyzed file's [`TidyFixes`]) that suggested
+    /// the fix. All parts of a diagnostic's fix are applied together, or not at all.
+    pub id: usize,
     /// The replacement in the other file's original content.
     pub replacement: Replacement,
     /// The notification (parsed from clang-tidy's stdout) about the diagnostic,
@@ -63,10 +66,44 @@ pub struct OtherFileFix {
 /// The fixes that clang-tidy suggested while analyzing a file.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TidyFixes {
-    /// The replacements in the analyzed file.
-    pub own: Vec<Replacement>,
+    /// The replacements in the analyzed file (in clang-tidy's order),
+    /// each with the [`OtherFileFix::id`] of the diagnostic that suggested it.
+    pub own: Vec<(usize, Replacement)>,
     /// The replacements in other files.
     pub others: Vec<OtherFileFix>,
+    /// The lines (in the analyzed file) recorded as fixed in the notes about diagnostics.
+    ///
+    /// If a diagnostic's fix is not applied after all, its lines are no longer fixed.
+    pub fixed: Vec<FixedLine>,
+}
+
+/// A line (in the analyzed file) that a diagnostic's fix changes, as recorded in the
+/// note about a diagnostic (see [`TidyNotification::fixed_lines`]).
+///
+/// The note can be about another diagnostic, whose fix is made by this diagnostic's fix
+/// (see the misc-const-correctness fixes that are skipped in [`super::apply_fixes()`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedLine {
+    /// The [`OtherFileFix::id`] of the diagnostic whose fix changes the line.
+    pub id: usize,
+    /// The note's file name, line and diagnostic.
+    note: (String, u32, String),
+    /// The fixed line.
+    pub line: u32,
+}
+
+impl FixedLine {
+    pub(super) fn new(id: usize, note: &TidyNotification, line: u32) -> Self {
+        Self {
+            id,
+            note: (note.filename.clone(), note.line, note.diagnostic.clone()),
+            line,
+        }
+    }
+
+    fn is_about(&self, note: &TidyNotification) -> bool {
+        self.note.0 == note.filename && self.note.1 == note.line && self.note.2 == note.diagnostic
+    }
 }
 
 /// Why a [`OtherFileFix`] was not applied.
@@ -90,16 +127,16 @@ enum Rejection {
 impl Rejection {
     fn reason(&self) -> String {
         match self {
-            Self::NotAnalyzed => "it is not one of the analyzed files".to_string(),
-            Self::IgnoredByTidy => "it is ignored by `--ignore-tidy`".to_string(),
+            Self::NotAnalyzed => "that file is not one of the analyzed files".to_string(),
+            Self::IgnoredByTidy => "that file is ignored by `--ignore-tidy`".to_string(),
             Self::OutOfBounds { start, end, size } => format!(
-                "the fix seems malformed and is out of the file's bounds \
+                "the change there seems malformed and is out of the file's bounds \
                 (bytes {start} to {end} of a {size} byte file)"
             ),
             Self::OutsideChangedLines => {
-                "the fix clashes with the `--lines-changed-only` constraint".to_string()
+                "the change there clashes with the `--lines-changed-only` constraint".to_string()
             }
-            Self::Overlaps => "the fix overlaps another fix for the same file".to_string(),
+            Self::Overlaps => "the change there overlaps another fix for that file".to_string(),
         }
     }
 }
@@ -220,10 +257,20 @@ impl<'a> AnalyzedFiles<'a> {
 /// cached copies of those files.
 ///
 /// `tidy_fixes` holds the fixes found while analyzing the file at the paired index of
-/// `files`. A fix for another file is only applied if that file is also analyzed,
-/// is not ignored by `--ignore-tidy`, the fix is within the file's changed lines
-/// (according to `--lines-changed-only`), and it does not overlap the file's own fixes
-/// or a different fix accepted before.
+/// `files` (in the order of `files`). A fix for another file is only applied if that
+/// file is also analyzed, is not ignored by `--ignore-tidy`, the fix is within the
+/// file's changed lines (according to `--lines-changed-only`), and it does not overlap
+/// the file's own fixes or a different fix accepted before.
+///
+/// A diagnostic's fix is applied as a whole, or not at all: if any part of it cannot be
+/// applied to another file, none of its parts are applied (not even to the analyzed
+/// file). Half a fix often breaks the code, eg. a function's definition that differs
+/// from its declaration in a header. The cached copy of the analyzed file is patched
+/// again without that fix, and the reason is recorded in the diagnostic's note
+/// (see [`TidyNotification::skipped_fixes`]).
+///
+/// A fix that is found while analyzing several files (eg. for a header that they
+/// include) is applied once.
 ///
 /// Messages about each fix are added to the `logs` of the analyzed file whose
 /// diagnostic suggested it (at the paired index of `files`).
@@ -243,60 +290,143 @@ pub fn apply_other_file_fixes(
     let working_dir = std::path::absolute(&clang_params.repo_root)
         .map_err(ClangCaptureError::UnknownWorkingDirectory)?;
     let mut analyzed = AnalyzedFiles::new(files, &working_dir)?;
-    // the replacements to apply, keyed by the index of the file they apply to
+    // the diagnostics whose fixes are not applied (by their ids), keyed by the index of
+    // the analyzed file that suggested them
+    let mut dropped: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    // Most of them are known before overlapping fixes are checked, so their parts in
+    // an analyzed file do not keep other fixes from that file.
+    for (source_index, fixes) in tidy_fixes {
+        for parts in fixes.others.chunk_by(|a, b| a.id == b.id) {
+            for fix in parts {
+                let allowed = match analyzed.find(&fix.path) {
+                    None => false,
+                    Some(index) => analyzed.check(index, fix, clang_params)?.is_ok(),
+                };
+                if !allowed {
+                    dropped.entry(*source_index).or_default().push(fix.id);
+                    break;
+                }
+            }
+        }
+    }
+    let known_dropped = dropped.clone();
+    // the accepted fixes, keyed by the index of the file they apply to
     let mut pending: BTreeMap<usize, Pending> = BTreeMap::new();
     for (source_index, fixes) in tidy_fixes {
         let source_name = file_name(&files[*source_index])?;
-        for fix in &fixes.others {
-            // show the path relative to the repository root, if possible
-            let other = fix
-                .path
+        // show a path relative to the repository root, if possible
+        let relative = |fix: &OtherFileFix| {
+            fix.path
                 .strip_prefix(&working_dir)
                 .unwrap_or(&fix.path)
-                .to_string_lossy();
-            let verdict = match analyzed.find(&fix.path) {
-                None => Err(Rejection::NotAnalyzed),
-                Some(index) => analyzed.check(index, fix, clang_params)?.and_then(|line| {
-                    pending
-                        .entry(index)
-                        .or_insert_with(|| Pending::new(own_fixes(tidy_fixes, index)))
-                        .add(fix, line)
-                }),
-            };
-            let message = match verdict {
-                Ok(()) => format!(
-                    "Applying the fix for {} (reported in {source_name}) to {other}",
-                    fix.diagnostic,
-                ),
-                Err(rejection) => {
-                    let skipped = SkippedFix {
-                        file: other.replace('\\', "/"),
-                        reason: rejection.reason(),
-                    };
-                    let message = format!(
-                        "Not applying the fix for {} (reported in {source_name}) to {} because {}",
-                        fix.diagnostic, skipped.file, skipped.reason,
-                    );
-                    record_skipped_fix(&files[*source_index], fix, skipped)?;
-                    message
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        // the parts of one diagnostic's fix are next to each other
+        for parts in fixes.others.chunk_by(|a, b| a.id == b.id) {
+            let mut accepted = vec![];
+            let mut rejected = None;
+            for fix in parts {
+                let verdict = match analyzed.find(&fix.path) {
+                    None => Err(Rejection::NotAnalyzed),
+                    Some(index) => analyzed.check(index, fix, clang_params)?.and_then(|line| {
+                        let own = kept_own_fixes(tidy_fixes, &known_dropped, index);
+                        pending
+                            .get(&index)
+                            .map_or_else(
+                                || Pending::default().check(&own, fix),
+                                |p| p.check(&own, fix),
+                            )
+                            .map(|()| (index, line))
+                    }),
+                };
+                match verdict {
+                    Ok((index, line)) => accepted.push((index, line, fix)),
+                    Err(rejection) => {
+                        rejected = Some((fix, rejection));
+                        break;
+                    }
                 }
-            };
-            logs[*source_index].push((log::Level::Info, message));
+            }
+            if let Some((fix, rejection)) = rejected {
+                let skipped = SkippedFix {
+                    file: relative(fix),
+                    reason: rejection.reason(),
+                };
+                logs[*source_index].push((
+                    log::Level::Info,
+                    format!(
+                        "Not applying the fix for {} (reported in {source_name}) because it \
+                        also changes {}, and {}",
+                        fix.diagnostic, skipped.file, skipped.reason,
+                    ),
+                ));
+                record_skipped_fix(&files[*source_index], fix, skipped)?;
+                let ids = dropped.entry(*source_index).or_default();
+                if !ids.contains(&fix.id) {
+                    ids.push(fix.id);
+                }
+                continue;
+            }
+            for (index, line, fix) in accepted {
+                logs[*source_index].push((
+                    log::Level::Info,
+                    format!(
+                        "Applying the fix for {} (reported in {source_name}) to {}",
+                        fix.diagnostic,
+                        relative(fix),
+                    ),
+                ));
+                pending
+                    .entry(index)
+                    .or_default()
+                    .add(*source_index, fix, line);
+            }
         }
     }
-    for (
-        index,
-        Pending {
-            replacements,
-            notes,
-        },
-    ) in pending
-    {
+    // a line is no longer fixed if only the fixes that are not applied changed it
+    // (before the notes of accepted fixes from other files are merged)
+    for (index, fixes) in tidy_fixes {
+        let Some(ids) = dropped.get(index) else {
+            continue;
+        };
+        let mut file = files[*index]
+            .lock()
+            .map_err(|_| ClangCaptureError::MutexPoisoned)?;
+        let Some(advice) = file.tidy_advice.as_mut() else {
+            continue;
+        };
+        for note in &mut advice.notes {
+            let credits = fixes
+                .fixed
+                .iter()
+                .filter(|f| f.is_about(note))
+                .collect::<Vec<_>>();
+            note.fixed_lines.retain(|line| {
+                let mut credits = credits.iter().filter(|f| f.line == *line).peekable();
+                credits.peek().is_none() || credits.any(|f| !ids.contains(&f.id))
+            });
+        }
+    }
+    // patch the files that get fixes from other files, and the files that lose a fix
+    let mut indices = pending.keys().copied().collect::<Vec<_>>();
+    indices.extend(dropped.iter().filter_map(|(index, ids)| {
+        own_fixes(tidy_fixes, *index)
+            .iter()
+            .any(|(id, _)| ids.contains(id))
+            .then_some(*index)
+    }));
+    indices.sort_unstable();
+    indices.dedup();
+    for index in indices {
+        let own = kept_own_fixes(tidy_fixes, &dropped, index);
+        let Pending { others, notes } = pending.remove(&index).unwrap_or_default();
+        let replacements = merge_fixes(&own, &others);
+        let content = analyzed.content(index, clang_params)?;
         let mut file = files[index]
             .lock()
             .map_err(|_| ClangCaptureError::MutexPoisoned)?;
         if clang_params.gen_patch {
-            let content = analyzed.content(index, clang_params)?;
             let patched = patch_content(content, &replacements, &file.name, &mut logs[index]);
             file.patched_path = Some(write_cache(clang_params, &file.name, &patched)?);
         }
@@ -309,9 +439,24 @@ pub fn apply_other_file_fixes(
     Ok(())
 }
 
+/// Get the fixes that clang-tidy suggested for the analyzed file at `index` while
+/// analyzing that file, except the fixes of the `dropped` diagnostics.
+fn kept_own_fixes<'a>(
+    tidy_fixes: &'a [(usize, TidyFixes)],
+    dropped: &BTreeMap<usize, Vec<usize>>,
+    index: usize,
+) -> Vec<&'a Replacement> {
+    let dropped = dropped.get(&index).map(Vec::as_slice).unwrap_or_default();
+    own_fixes(tidy_fixes, index)
+        .iter()
+        .filter(|(id, _)| !dropped.contains(id))
+        .map(|(_, r)| r)
+        .collect()
+}
+
 /// Get the fixes that clang-tidy suggested for the analyzed file at `index`
 /// while analyzing that file.
-fn own_fixes(tidy_fixes: &[(usize, TidyFixes)], index: usize) -> &[Replacement] {
+fn own_fixes(tidy_fixes: &[(usize, TidyFixes)], index: usize) -> &[(usize, Replacement)] {
     tidy_fixes
         .iter()
         .find(|(i, _)| *i == index)
@@ -319,15 +464,44 @@ fn own_fixes(tidy_fixes: &[(usize, TidyFixes)], index: usize) -> &[Replacement] 
         .unwrap_or_default()
 }
 
+/// Combine a file's `own` fixes with the accepted fixes from `others`
+/// (paired with the index of the analyzed file that suggested them).
+///
+/// A fix (eg. of a header) is found once for each analyzed file that includes it,
+/// so an identical replacement is only applied as often as one analyzed file
+/// suggested it.
+fn merge_fixes(own: &[&Replacement], others: &[(usize, Replacement)]) -> Vec<Replacement> {
+    let mut included: HashMap<&Replacement, usize> = HashMap::new();
+    for replacement in own {
+        *included.entry(replacement).or_default() += 1;
+    }
+    let mut seen: HashMap<(usize, &Replacement), usize> = HashMap::new();
+    let mut extra = vec![];
+    for (source, replacement) in others {
+        let seen = seen.entry((*source, replacement)).or_default();
+        *seen += 1;
+        let included = included.entry(replacement).or_default();
+        if *seen > *included {
+            *included += 1;
+            extra.push(replacement);
+        }
+    }
+    own.iter().copied().chain(extra).cloned().collect()
+}
+
 /// Do two replacements overlap, so only one of them can be applied?
 ///
 /// Identical replacements do not overlap, because they are applied once.
 fn overlaps(a: &Replacement, b: &Replacement) -> bool {
-    let (first, second) = if a <= b { (a, b) } else { (b, a) };
+    let (first, second) = if (a.offset, a.length) <= (b.offset, b.length) {
+        (a, b)
+    } else {
+        (b, a)
+    };
     first != second && second.offset < first.offset + first.length
 }
 
-/// Record a `skipped` part of a `fix` on the note about the fix's diagnostic in the
+/// Record why a `fix` was `skipped` on the note about the fix's diagnostic in the
 /// analyzed `source` file, so the thread comment and PR review can mention it.
 ///
 /// Nothing is recorded if no note about the diagnostic was found.
@@ -354,36 +528,37 @@ fn record_skipped_fix(
     Ok(())
 }
 
-/// The accepted fixes for one analyzed file.
+/// The accepted fixes from other files for one analyzed file.
+#[derive(Default)]
 struct Pending {
-    /// The file's own fixes, followed by the accepted fixes from other files.
-    replacements: Vec<Replacement>,
+    /// The accepted fixes from other files, paired with the index of the analyzed
+    /// file that suggested them.
+    others: Vec<(usize, Replacement)>,
     /// Copies of the notes about the diagnostics that suggested the fixes,
     /// with the fixed lines in the analyzed file.
     notes: Vec<TidyNotification>,
 }
 
 impl Pending {
-    fn new(own: &[Replacement]) -> Self {
-        Self {
-            replacements: own.to_vec(),
-            notes: vec![],
-        }
-    }
-
-    /// Accept a `fix` that starts at `line`, unless it overlaps a fix accepted before
-    /// (or the file's own fixes, which take precedence).
-    fn add(&mut self, fix: &OtherFileFix, line: u32) -> Result<(), Rejection> {
-        if self
-            .replacements
+    /// Check that a `fix` does not overlap the file's `own` fixes (which take precedence)
+    /// or a fix accepted before.
+    fn check(&self, own: &[&Replacement], fix: &OtherFileFix) -> Result<(), Rejection> {
+        if own
             .iter()
+            .copied()
+            .chain(self.others.iter().map(|(_, r)| r))
             .any(|r| overlaps(r, &fix.replacement))
         {
             return Err(Rejection::Overlaps);
         }
-        self.replacements.push(fix.replacement.clone());
+        Ok(())
+    }
+
+    /// Accept a `fix` (suggested while analyzing the file at `source`) that starts at `line`.
+    fn add(&mut self, source: usize, fix: &OtherFileFix, line: u32) {
+        self.others.push((source, fix.replacement.clone()));
         let Some(note) = &fix.note else {
-            return Ok(());
+            return;
         };
         let note = TidyNotification {
             fixed_lines: vec![line],
@@ -397,7 +572,6 @@ impl Pending {
         } else {
             self.notes.push(note);
         }
-        Ok(())
     }
 }
 
