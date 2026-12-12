@@ -1,0 +1,18 @@
+# clang-tidy fix parity
+
+Checks that cpp-linter applies clang-tidy's fixes like `clang-tidy -fix` does.
+
+For each translation unit of the pinned projects in [projects.toml](./projects.toml),
+[parity.py](./parity.py) applies the fixes once with `clang-tidy -fix` and once with
+cpp-linter, then compiles both results. The run fails when cpp-linter breaks code
+that `clang-tidy -fix` does not. Other differences are listed in the report.
+
+The [workflow](../.github/workflows/tidy-fix-parity.yml) runs it weekly with several
+LLVM versions. To run it locally:
+
+```sh
+cargo build --bin cpp-linter --features bin --release
+python3 -m venv /tmp/ct && /tmp/ct/bin/pip install clang-tidy
+python3 tidy-fix-parity/parity.py --cpp-linter target/release/cpp-linter \
+  --clang-tidy-dir /tmp/ct/bin --project zlib --project lua
+```
