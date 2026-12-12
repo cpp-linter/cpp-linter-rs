@@ -979,6 +979,7 @@ fn overlap_with_dropped_fix() {
 /// A fix for another file is not applied if the separator it leaves behind (which is
 /// removed like `clang-tidy --fix` does) is outside the changed lines of that file.
 #[test]
+#[allow(clippy::single_range_in_vec_init)]
 fn separator_outside_changed_lines() {
     const CTOR: &str = "struct S { S(); };\nstruct T {\n  T() :\n      s() {}\n  S s;\n};\n";
     let tmp = workspace();
