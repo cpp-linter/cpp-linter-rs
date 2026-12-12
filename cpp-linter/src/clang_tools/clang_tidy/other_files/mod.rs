@@ -623,8 +623,12 @@ fn separator_outside_changed_lines<'a>(
         let content = analyzed.content(index, clang_params)?;
         let (_, removed) = patch_content_traced(content, &replacements, Path::new(""), &mut vec![]);
         for separator in removed {
-            let line = offset_to_line(content, separator.offset);
-            if ranges.iter().any(|r| r.contains(&line)) {
+            // the separator, and what is removed with it (eg. a comment)
+            let changed = std::iter::once(separator.offset)
+                .chain(separator.with.iter().copied())
+                .map(|offset| offset_to_line(content, offset))
+                .all(|line| ranges.iter().any(|r| r.contains(&line)));
+            if changed {
                 continue;
             }
             let part = separator

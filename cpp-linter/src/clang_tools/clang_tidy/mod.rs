@@ -480,6 +480,8 @@ fn apply_fixes<'a>(
     logs: &mut Vec<(log::Level, String)>,
 ) -> (Vec<u8>, TidyFixes) {
     let mut tidy_fixes = TidyFixes::default();
+    // the diagnostics whose fix is not applied at all
+    let mut dropped = vec![];
     for (id, diag) in fixes.diagnostics.iter().enumerate() {
         if let Some(supplier) = pointee_fix_supplier(diag, &fixes.diagnostics) {
             logs.push((
@@ -510,6 +512,8 @@ fn apply_fixes<'a>(
         let Some(fixed_lines) =
             collect_diagnostic_fixes(id, diag, paths, content, &mut tidy_fixes, logs)
         else {
+            // a diagnostic that borrows this fix (see above) is not fixed either
+            dropped.push(id);
             continue;
         };
         let other_fixes = &mut tidy_fixes.others[first_other..];
@@ -542,20 +546,21 @@ fn apply_fixes<'a>(
         .filter(|(_, verdict)| *verdict == Verdict::Overlaps)
         .map(|(index, _)| tidy_fixes.own[index].0)
         .collect::<Vec<_>>();
-    if !overlapping.is_empty() {
-        overlapping.sort_unstable();
-        overlapping.dedup();
-        for id in &overlapping {
-            logs.push((
-                log::Level::Warn,
-                format!(
-                    "Skipping the fix for {} because it overlaps another fix in {}",
-                    fixes.diagnostics[*id].diagnostic_name,
-                    paths.target.to_string_lossy(),
-                ),
-            ));
-        }
-        tidy_fixes.drop_diagnostics(&overlapping, notes);
+    overlapping.sort_unstable();
+    overlapping.dedup();
+    for id in &overlapping {
+        logs.push((
+            log::Level::Warn,
+            format!(
+                "Skipping the fix for {} because it overlaps another fix in {}",
+                fixes.diagnostics[*id].diagnostic_name,
+                paths.target.to_string_lossy(),
+            ),
+        ));
+    }
+    dropped.extend(overlapping);
+    if !dropped.is_empty() {
+        tidy_fixes.drop_diagnostics(&dropped, notes);
     }
     let own = tidy_fixes
         .own
@@ -712,6 +717,9 @@ pub(super) fn patch_content(
 pub(super) struct RemovedSeparator {
     /// Where the separator is in the original content (a byte offset).
     pub offset: usize,
+    /// The other bytes (not whitespace) of the original content that were removed with
+    /// the separator, eg. a comment between it and the next removed separator.
+    pub with: Vec<usize>,
     /// The indices (in the given replacements) of the applied fixes next to it.
     pub next_to: Vec<usize>,
 }
@@ -761,27 +769,34 @@ pub(super) fn patch_content_traced(
     }
     patched.extend_from_slice(&content[cursor..]);
     let (patched, removed) = cleanup::cleanup_traced(patched, &edits);
+    // the offset in `content` of an offset in `patched`, and whether it is in a fix's text:
+    // the text after the last fix before it is unchanged,
+    // and a separator in a fix's text is where that fix is
+    let original = |at: usize| {
+        let before = edits.partition_point(|e| e.end <= at);
+        if edits.get(before).is_some_and(|e| e.contains(&at)) {
+            (replacements[applied[before]].offset, true)
+        } else if let Some(last) = before.checked_sub(1) {
+            let replacement = replacements[applied[last]];
+            let offset = replacement.offset + replacement.length + (at - edits[last].end);
+            (offset, false)
+        } else {
+            (at, false)
+        }
+    };
     let removed = removed
         .into_iter()
-        .map(|separator| {
-            // the offset in `content`: the text after the last fix before it is unchanged,
-            // and a separator in a fix's text is where that fix is
-            let before = edits.partition_point(|e| e.end <= separator.offset);
-            let offset = if edits
-                .get(before)
-                .is_some_and(|e| e.contains(&separator.offset))
-            {
-                replacements[applied[before]].offset
-            } else if let Some(last) = before.checked_sub(1) {
-                let replacement = replacements[applied[last]];
-                replacement.offset + replacement.length + (separator.offset - edits[last].end)
-            } else {
-                separator.offset
-            };
-            RemovedSeparator {
-                offset,
-                next_to: separator.edits.map(|edit| applied[edit]).collect(),
-            }
+        .map(|separator| RemovedSeparator {
+            offset: original(separator.offset).0,
+            with: separator
+                .with
+                .into_iter()
+                .filter_map(|at| match original(at) {
+                    (offset, false) => Some(offset),
+                    (_, true) => None,
+                })
+                .collect(),
+            next_to: separator.edits.map(|edit| applied[edit]).collect(),
         })
         .collect();
     (patched, removed)

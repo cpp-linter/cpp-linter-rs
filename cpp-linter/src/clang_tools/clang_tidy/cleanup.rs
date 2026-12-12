@@ -57,6 +57,9 @@ fn cleanup(patched: Vec<u8>, edits: &[Range<usize>]) -> Vec<u8> {
 pub(super) struct Removed {
     /// Where the separator was (a byte offset in the patched content).
     pub offset: usize,
+    /// Where the other bytes (not whitespace) deleted with the separator were,
+    /// eg. a comment between it and the next separator if that is deleted too.
+    pub with: Vec<usize>,
     /// The indices (in the given `edits`) of the applied fixes next to it.
     pub edits: Range<usize>,
 }
@@ -120,9 +123,18 @@ pub(super) fn cleanup_traced(patched: Vec<u8>, edits: &[Range<usize>]) -> (Vec<u
     let removed = deleted
         .iter()
         .zip(&tokens)
-        .filter_map(|(by, token)| {
+        .enumerate()
+        .filter_map(|(index, (by, token))| {
+            // adjacent deleted tokens are deleted at once (see below)
+            let end = match deleted.get(index + 1) {
+                Some(Some(_)) => tokens[index + 1].span.start,
+                _ => token.span.end,
+            };
             by.clone().map(|edits| Removed {
                 offset: token.span.start,
+                with: (token.span.end..end)
+                    .filter(|at| !patched[*at].is_ascii_whitespace())
+                    .collect(),
                 edits,
             })
         })
@@ -243,23 +255,9 @@ fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
         };
         prev = p;
     }
-    // a `requires` clause, eg. `T() requires (N > 0) : a() {}` or `T() requires C<U> : a() {}`
-    if tokens[prev].kind == Kind::RParen
-        && let Some(open) = matching_open_paren(tokens, prev)
-        && open >= 2
-        && is_word(open - 1, b"requires")
-    {
-        prev = open - 2;
-    } else if tokens[prev].kind != Kind::RParen
-        && let Some(clause) = (0..prev).rev().find(|i| {
-            matches!(
-                tokens[*i].kind,
-                Kind::RParen | Kind::Semi | Kind::LBrace | Kind::RBrace | Kind::Colon
-            ) || is_word(*i, b"requires")
-        })
-        && clause >= 1
-        && is_word(clause, b"requires")
-    {
+    // a `requires` clause, eg. `T() requires (N > 0) : a() {}`, `T() requires C<U> : a() {}`
+    // or `T() requires (N > 0) && C<U> : a() {}`
+    if let Some(clause) = requires_clause(tokens, content, prev) {
         prev = clause - 1;
     }
     if is_word(prev, b"noexcept") {
@@ -301,6 +299,29 @@ fn is_ctor_colon(tokens: &[Token], content: &[u8], index: usize) -> bool {
                 && !is_in_case_label(tokens, content, name)
                 && !is_in_conditional(tokens, content, name)
         })
+}
+
+/// Find the `requires` of a function's trailing requires clause that ends at the
+/// token at `end` (eg. `requires (N > 0) && C<U>` in `T() requires (N > 0) && C<U>`).
+///
+/// Parenthesized terms of the constraint are skipped. The clause must follow a
+/// function's parameters (or its `noexcept`), so the `requires` of a template head
+/// (eg. `template <class U> requires C<U> T(U u)`) is not one.
+fn requires_clause(tokens: &[Token], content: &[u8], end: usize) -> Option<usize> {
+    let mut i = end;
+    loop {
+        match tokens[i].kind {
+            Kind::RParen => i = matching_open_paren(tokens, i)?,
+            Kind::Semi | Kind::LBrace | Kind::RBrace | Kind::Colon | Kind::LParen => return None,
+            Kind::Word if &content[tokens[i].span.clone()] == b"requires" => break,
+            _ => {}
+        }
+        i = i.checked_sub(1)?;
+    }
+    let before = &tokens[i.checked_sub(1)?];
+    (before.kind == Kind::RParen
+        || (before.kind == Kind::Word && &content[before.span.clone()] == b"noexcept"))
+        .then_some(i)
 }
 
 /// Is the token at `index` in a conditional expression's branch
@@ -614,6 +635,18 @@ mod test {
         assert_eq!(
             clean("template <class U> requires C<U> T(U) : [a(0)] {}"),
             "template <class U> requires C<U> T(U)   {}"
+        );
+        assert_eq!(
+            clean("T() requires (N > 0) && (N < 10) : [a(0)] {}"),
+            "T() requires (N > 0) && (N < 10)   {}"
+        );
+        assert_eq!(
+            clean("T() noexcept requires C<U> || (N > 0) : [a(0)] {}"),
+            "T() noexcept requires C<U> || (N > 0)   {}"
+        );
+        assert_eq!(
+            clean("template <class U> requires (N > 0) T(U) noexcept : [a(0)] {}"),
+            "template <class U> requires (N > 0) T(U) noexcept   {}"
         );
         assert_eq!(
             clean("T(const T&) : [x(1)]= default;"),

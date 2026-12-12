@@ -1154,6 +1154,21 @@ fn pointee_made_const_once() {
     );
     assert!(logs.is_empty(), "{logs:#?}");
 
+    // if the fix of readability-non-const-parameter is not applied (a part of it is out
+    // of bounds), the skipped diagnostic is not fixed either, whichever comes first
+    let broken = insert_diag(
+        "readability-non-const-parameter",
+        "pointer parameter 'p' can be pointer to const",
+        30,
+        &[(8, "const "), (25, "const "), (999, "const ")],
+    );
+    for diagnostics in [[&pointee, &broken], [&broken, &pointee]] {
+        let (patched, logs, notes) = apply(&diagnostics);
+        assert_eq!(patched.as_bytes(), content);
+        assert!(notes.iter().all(|n| n.fixed_lines.is_empty()), "{notes:#?}");
+        assert_eq!(logs.len(), 2, "{logs:#?}");
+    }
+
     // readability-non-const-parameter about another parameter does not matter
     let other = insert_diag(
         "readability-non-const-parameter",
@@ -1316,6 +1331,51 @@ fn patch_content_skips_bad_fixes() {
     assert!(messages[2].starts_with("Skipping a fix that is out of bounds of a.c"));
 }
 
+/// A comment between two removed separators is removed with them,
+/// and found in the original content.
+#[test]
+fn removed_comment_in_original_content() {
+    use super::{RemovedSeparator, patch_content_traced};
+    let content = "int v;\nT() : a(0) /**/ , b(1) {}\n";
+    let delete = |at: &str| Replacement {
+        offset: content.find(at).unwrap(),
+        length: at.len(),
+        text: String::new(),
+    };
+    let replacements = [
+        Replacement {
+            offset: 0,
+            length: 3,
+            text: "long".to_string(),
+        },
+        delete("a(0)"),
+        delete("b(1)"),
+    ];
+    let (patched, removed) = patch_content_traced(
+        content.as_bytes(),
+        &replacements,
+        Path::new("x"),
+        &mut vec![],
+    );
+    assert_eq!(String::from_utf8(patched).unwrap(), "long v;\nT()   {}\n");
+    let comment = content.find("/**/").unwrap();
+    assert_eq!(
+        removed,
+        vec![
+            RemovedSeparator {
+                offset: content.find(" :").unwrap() + 1,
+                with: (comment..comment + 4).collect(),
+                next_to: vec![1, 2],
+            },
+            RemovedSeparator {
+                offset: content.find(" ,").unwrap() + 1,
+                with: vec![],
+                next_to: vec![1],
+            },
+        ]
+    );
+}
+
 /// The separators removed after the fixes are applied are found in the original content.
 #[test]
 fn removed_separators_in_original_content() {
@@ -1346,10 +1406,12 @@ fn removed_separators_in_original_content() {
         vec![
             RemovedSeparator {
                 offset: content.find(" :").unwrap() + 1,
+                with: vec![],
                 next_to: vec![1],
             },
             RemovedSeparator {
                 offset: content.find(":x").unwrap(),
+                with: vec![],
                 next_to: vec![2],
             },
         ]

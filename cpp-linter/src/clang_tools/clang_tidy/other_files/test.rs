@@ -1030,3 +1030,61 @@ fn separator_outside_changed_lines() {
         "{logs}"
     );
 }
+
+/// A fix in another file is not applied if a comment on a line that did not change
+/// is removed with the separators next to the fix.
+#[test]
+#[allow(clippy::single_range_in_vec_init)]
+fn removed_comment_outside_changed_lines() {
+    const CTOR: &str = "struct S { S(int); };\nstruct T {\n  T() : a(0)\n  /* keep */\n  , b(1) {}\n  S a, b;\n};\n";
+    let tmp = workspace();
+    fs::write(tmp.path().join("ctor.h"), CTOR).unwrap();
+    // the fix deletes both initializers, so the `:` and the `,` are removed,
+    // and the comment between them too (as `clang-tidy --fix` does)
+    let delete = |at: &str| Replacement {
+        offset: CTOR.find(at).unwrap(),
+        length: at.len(),
+        text: String::new(),
+    };
+    let fixes = [delete("a(0)"), delete("b(1)")].map(|replacement| OtherFileFix {
+        path: tmp.path().join("ctor.h"),
+        diagnostic: "readability-redundant-member-init".to_string(),
+        replacement,
+        ..header_fix(tmp.path())
+    });
+    let run = |added_lines: Vec<u32>| {
+        let clang_params = ClangParams {
+            repo_root: tmp.path().to_path_buf(),
+            gen_patch: true,
+            lines_changed_only: LinesChangedOnly::On,
+            ..Default::default()
+        };
+        let mut source = FileObj::from(PathBuf::from("fix.cpp"), vec![2], vec![2..=2]);
+        source.tidy_advice = Some(TidyAdvice {
+            notes: vec![source_note()],
+            ..Default::default()
+        });
+        let files = as_files(vec![
+            source,
+            FileObj::from(PathBuf::from("ctor.h"), added_lines, vec![1..=8]),
+        ]);
+        let fixes = TidyFixes {
+            others: fixes.to_vec(),
+            ..Default::default()
+        };
+        let mut logs = vec![vec![], vec![]];
+        apply_other_file_fixes(&files, &[(0, fixes)], &clang_params, &mut logs).unwrap();
+        (patched(&files[1]), messages(&logs[0]).join("\n"))
+    };
+    // the comment is on line 4, which did not change
+    let (patched, logs) = run(vec![3, 5]);
+    assert_eq!(patched, None);
+    assert!(logs.contains("`--lines-changed-only`"), "{logs}");
+    // all three lines changed
+    let (patched, logs) = run(vec![3, 4, 5]);
+    assert_eq!(
+        patched.unwrap(),
+        CTOR.replace("T() : a(0)\n  /* keep */\n  , b(1) {}", "T()   {}"),
+        "{logs}"
+    );
+}
