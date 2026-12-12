@@ -45,6 +45,7 @@ words:
   - flate
   - fontawesome
   - forgejo
+  - fsyntax
   - getattr
   - gitea
   - gitmodules
@@ -60,6 +61,7 @@ words:
   - iomanip
   - isnan
   - jsonschema
+  - keepends
   - libc
   - libgit
   - libnghttp
@@ -165,6 +167,7 @@ ignorePaths:
   - cpp-linter/tests/**/.clang-tidy
   - .vscode/extensions.json
   - .yarn/releases/*
+  - tidy-fix-parity/projects.toml
   - "*.lock"
   - bindings/node/index.js
   - bindings/node/index.d.ts

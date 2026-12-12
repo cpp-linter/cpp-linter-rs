@@ -1,0 +1,92 @@
+name: clang-tidy fix parity
+
+# Applies clang-tidy's fixes with cpp-linter and with `clang-tidy -fix` on
+# real projects (tidy-fix-parity/projects.toml), and fails when cpp-linter
+# breaks code that `clang-tidy -fix` does not.
+
+on:
+  schedule:
+    - cron: "23 4 * * 1" # Mondays
+  workflow_dispatch:
+    inputs:
+      cpp-linter-ref:
+        description: Build cpp-linter from this branch, tag or commit (default = this run's ref)
+        default: ""
+      max-tus:
+        description: TUs per project (0 = all)
+        default: "0"
+  pull_request:
+    branches: [main]
+    paths:
+      - cpp-linter/src/clang_tools/clang_tidy/**
+      - cpp-linter/src/common_fs.rs
+      - tidy-fix-parity/**
+      - .github/workflows/tidy-fix-parity.yml
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.cpp-linter-ref }}
+          persist-credentials: false
+      - name: Download static binaries index
+        run: >-
+          curl --fail --silent --show-error --location --retry 3
+          --output clang-tools-manager/static-binaries-index.json
+          https://cpp-linter.github.io/clang-tools-static-binaries/index.json
+      - run: rustup update --no-self-update
+      - run: cargo build --bin cpp-linter --features bin --release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cpp-linter
+          path: target/release/cpp-linter
+          if-no-files-found: error
+
+  parity:
+    needs: [build]
+    name: LLVM ${{ matrix.llvm }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        llvm: ["18.1.8", "20.1.0", "22.1.8", "23.1.6"]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: cpp-linter
+          path: bin
+      - name: Install clang-tidy ${{ matrix.llvm }}
+        env:
+          LLVM: ${{ matrix.llvm }}
+        run: |
+          chmod +x bin/cpp-linter
+          python3 -m venv "$RUNNER_TEMP/clang-tidy"
+          "$RUNNER_TEMP/clang-tidy/bin/pip" install --quiet "clang-tidy==$LLVM"
+      - name: Compare with clang-tidy -fix
+        env:
+          MAX_TUS: ${{ inputs.max-tus || '0' }}
+        run: >-
+          python3 tidy-fix-parity/parity.py
+          --cpp-linter bin/cpp-linter
+          --clang-tidy-dir "$RUNNER_TEMP/clang-tidy/bin"
+          --work "$RUNNER_TEMP/parity"
+          --max-tus "$MAX_TUS"
+          --results parity-results.jsonl
+          --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: parity-results-llvm-${{ matrix.llvm }}
+          path: parity-results.jsonl
