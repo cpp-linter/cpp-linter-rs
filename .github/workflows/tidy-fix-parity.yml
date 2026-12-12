@@ -8,7 +8,7 @@ on:
   schedule:
     - cron: "23 4 * * 1" # Mondays
   push: # TEMP, removed before the PR
-    branches: [claude/project-thread-oo6fzb-parity]
+    branches: [claude/project-thread-oo6fzb-parity-621]
   workflow_dispatch:
     inputs:
       cpp-linter-ref:
@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.cpp-linter-ref }}
+          ref: ${{ inputs.cpp-linter-ref || 'claude/project-thread-4kejji' }}
           persist-credentials: false
       - name: Download static binaries index
         run: >-
