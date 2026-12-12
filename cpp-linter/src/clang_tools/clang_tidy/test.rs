@@ -1315,3 +1315,43 @@ fn patch_content_skips_bad_fixes() {
     assert!(messages[1].starts_with("Skipping a fix that is out of bounds of a.c"));
     assert!(messages[2].starts_with("Skipping a fix that is out of bounds of a.c"));
 }
+
+/// The separators removed after the fixes are applied are found in the original content.
+#[test]
+fn removed_separators_in_original_content() {
+    use super::{RemovedSeparator, patch_content_traced};
+    let content = "int v;\nT() : s() {}\nU(), :x\n";
+    let replacement = |at: &str, length: usize, text: &str| Replacement {
+        offset: content.find(at).unwrap(),
+        length,
+        text: text.to_string(),
+    };
+    let replacements = [
+        // shifts what follows
+        replacement("int", 3, "long"),
+        // deletes the only initializer, so the `:` before it is removed
+        replacement("s()", 3, ""),
+        // inserts text with separators of its own
+        replacement(":x", 0, "f(, a)"),
+    ];
+    let mut logs = vec![];
+    let (patched, removed) =
+        patch_content_traced(content.as_bytes(), &replacements, Path::new("x"), &mut logs);
+    assert_eq!(
+        String::from_utf8(patched).unwrap(),
+        "long v;\nT()   {}\nU(), f( a):x\n"
+    );
+    assert_eq!(
+        removed,
+        vec![
+            RemovedSeparator {
+                offset: content.find(" :").unwrap() + 1,
+                next_to: vec![1],
+            },
+            RemovedSeparator {
+                offset: content.find(":x").unwrap(),
+                next_to: vec![2],
+            },
+        ]
+    );
+}

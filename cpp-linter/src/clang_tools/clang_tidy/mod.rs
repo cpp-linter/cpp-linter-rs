@@ -694,7 +694,7 @@ fn find_note<'a, 'n>(
 /// of text is only applied once. A replacement that overlaps another is not applied.
 ///
 /// Afterward, the separators that the applied fixes left behind are removed
-/// (see [`cleanup::cleanup()`]).
+/// (see [`cleanup::cleanup_traced()`]).
 ///
 /// The `file` is only used in log messages.
 pub(super) fn patch_content(
@@ -703,10 +703,33 @@ pub(super) fn patch_content(
     file: &Path,
     logs: &mut Vec<(log::Level, String)>,
 ) -> Vec<u8> {
+    patch_content_traced(content, replacements, file, logs).0
+}
+
+/// A separator that was removed after the fixes were applied
+/// (see [`patch_content_traced()`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RemovedSeparator {
+    /// Where the separator is in the original content (a byte offset).
+    pub offset: usize,
+    /// The indices (in the given replacements) of the applied fixes next to it.
+    pub next_to: Vec<usize>,
+}
+
+/// Like [`patch_content()`], but also returns the separators that were removed
+/// after the fixes were applied.
+pub(super) fn patch_content_traced(
+    content: &[u8],
+    replacements: &[Replacement],
+    file: &Path,
+    logs: &mut Vec<(log::Level, String)>,
+) -> (Vec<u8>, Vec<RemovedSeparator>) {
     let replacements = replacements.iter().collect::<Vec<_>>();
     let mut patched = Vec::with_capacity(content.len());
     // the ranges of the applied fixes' text in `patched`
     let mut edits = vec![];
+    // the index (in `replacements`) of each item in `edits`
+    let mut applied = vec![];
     let mut cursor = 0;
     for (index, verdict) in arrange(&replacements, content.len()) {
         let replacement = replacements[index];
@@ -731,12 +754,37 @@ pub(super) fn patch_content(
                 let start = patched.len();
                 patched.extend_from_slice(replacement.text.as_bytes());
                 edits.push(start..patched.len());
+                applied.push(index);
                 cursor = replacement.offset + replacement.length;
             }
         }
     }
     patched.extend_from_slice(&content[cursor..]);
-    cleanup::cleanup(patched, &edits)
+    let (patched, removed) = cleanup::cleanup_traced(patched, &edits);
+    let removed = removed
+        .into_iter()
+        .map(|separator| {
+            // the offset in `content`: the text after the last fix before it is unchanged,
+            // and a separator in a fix's text is where that fix is
+            let before = edits.partition_point(|e| e.end <= separator.offset);
+            let offset = if edits
+                .get(before)
+                .is_some_and(|e| e.contains(&separator.offset))
+            {
+                replacements[applied[before]].offset
+            } else if let Some(last) = before.checked_sub(1) {
+                let replacement = replacements[applied[last]];
+                replacement.offset + replacement.length + (separator.offset - edits[last].end)
+            } else {
+                separator.offset
+            };
+            RemovedSeparator {
+                offset,
+                next_to: separator.edits.map(|edit| applied[edit]).collect(),
+            }
+        })
+        .collect();
+    (patched, removed)
 }
 
 /// What [`patch_content()`] does with a replacement.

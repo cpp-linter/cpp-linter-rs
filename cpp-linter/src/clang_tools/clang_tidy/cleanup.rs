@@ -23,7 +23,7 @@
 
 use std::ops::Range;
 
-/// The kinds of tokens that matter to [`cleanup()`].
+/// The kinds of tokens that matter to [`cleanup_traced()`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Comma,
@@ -46,16 +46,33 @@ struct Token {
     span: Range<usize>,
 }
 
+/// Like [`cleanup_traced()`], without the removed separators.
+#[cfg(test)]
+fn cleanup(patched: Vec<u8>, edits: &[Range<usize>]) -> Vec<u8> {
+    cleanup_traced(patched, edits).0
+}
+
+/// A separator that [`cleanup_traced()`] removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Removed {
+    /// Where the separator was (a byte offset in the patched content).
+    pub offset: usize,
+    /// The indices (in the given `edits`) of the applied fixes next to it.
+    pub edits: Range<usize>,
+}
+
 /// Remove the separators that the applied fixes left behind in `patched`.
 ///
-/// `edits` are the byte ranges (in `patched`) of the applied fixes' replacement text;
-/// an empty range is where a fix deleted text.
-pub(super) fn cleanup(patched: Vec<u8>, edits: &[Range<usize>]) -> Vec<u8> {
+/// `edits` are the byte ranges (in `patched`) of the applied fixes' replacement text,
+/// sorted by their position; an empty range is where a fix deleted text.
+///
+/// Returns the cleaned content, and the separators that were removed.
+pub(super) fn cleanup_traced(patched: Vec<u8>, edits: &[Range<usize>]) -> (Vec<u8>, Vec<Removed>) {
     if edits.is_empty() {
-        return patched;
+        return (patched, vec![]);
     }
     let tokens = tokenize(&patched);
-    let mut deleted = vec![false; tokens.len()];
+    let mut deleted = vec![None; tokens.len()];
     let (all_tokens, content) = (&tokens, patched.as_slice());
     let is = |kind: Kind| move |i: usize| all_tokens[i].kind == kind;
     let colon = |i: usize| is_ctor_colon(all_tokens, content, i);
@@ -100,20 +117,30 @@ pub(super) fn cleanup(patched: Vec<u8>, edits: &[Range<usize>]) -> Vec<u8> {
     cleanup_pair(&tokens, &mut deleted, edits, colon, is(Kind::LBrace), true);
     cleanup_pair(&tokens, &mut deleted, edits, colon, is(Kind::Equal), true);
 
-    if !deleted.contains(&true) {
-        return patched;
+    let removed = deleted
+        .iter()
+        .zip(&tokens)
+        .filter_map(|(by, token)| {
+            by.clone().map(|edits| Removed {
+                offset: token.span.start,
+                edits,
+            })
+        })
+        .collect::<Vec<_>>();
+    if removed.is_empty() {
+        return (patched, removed);
     }
     // like clang-format, delete adjacent tokens (and the space between them) at once
     let mut out = Vec::with_capacity(patched.len());
     let mut cursor = 0;
     let mut index = 0;
     while index < tokens.len() {
-        if !deleted[index] {
+        if deleted[index].is_none() {
             index += 1;
             continue;
         }
         let start = tokens[index].span.start;
-        while deleted.get(index + 1) == Some(&true) {
+        while deleted.get(index + 1).is_some_and(Option::is_some) {
             index += 1;
         }
         out.extend_from_slice(&patched[cursor..start]);
@@ -121,7 +148,7 @@ pub(super) fn cleanup(patched: Vec<u8>, edits: &[Range<usize>]) -> Vec<u8> {
         index += 1;
     }
     out.extend_from_slice(&patched[cursor..]);
-    out
+    (out, removed)
 }
 
 /// Delete one token of each pair of adjacent (not deleted) tokens that match
@@ -133,22 +160,27 @@ pub(super) fn cleanup(patched: Vec<u8>, edits: &[Range<usize>]) -> Vec<u8> {
 /// paired with the next token.
 fn cleanup_pair(
     tokens: &[Token],
-    deleted: &mut [bool],
+    deleted: &mut [Option<Range<usize>>],
     edits: &[Range<usize>],
     left: impl Fn(usize) -> bool,
     right: impl Fn(usize) -> bool,
     delete_left: bool,
 ) {
-    let next = |deleted: &[bool], from: usize| (from + 1..tokens.len()).find(|i| !deleted[*i]);
-    let Some(mut l) = (0..tokens.len()).find(|i| !deleted[*i]) else {
+    let next = |deleted: &[Option<Range<usize>>], from: usize| {
+        (from + 1..tokens.len()).find(|i| deleted[*i].is_none())
+    };
+    let Some(mut l) = (0..tokens.len()).find(|i| deleted[*i].is_none()) else {
         return;
     };
     while let Some(r) = next(deleted, l) {
-        if right(r) && touches_fix(edits, tokens[l].span.end, tokens[r].span.start) && left(l) {
+        if right(r)
+            && let Some(by) = touching_fixes(edits, tokens[l].span.end, tokens[r].span.start)
+            && left(l)
+        {
             if delete_left {
-                deleted[l] = true;
+                deleted[l] = Some(by);
             } else {
-                deleted[r] = true;
+                deleted[r] = Some(by);
                 continue;
             }
         }
@@ -156,12 +188,14 @@ fn cleanup_pair(
     }
 }
 
-/// Does an applied fix touch the space between `start` and `end`?
+/// Find the applied fixes that touch the space between `start` and `end`.
 ///
+/// Returns their indices in `edits` (if any).
 /// The `edits` do not overlap and are sorted by their position.
-fn touches_fix(edits: &[Range<usize>], start: usize, end: usize) -> bool {
+fn touching_fixes(edits: &[Range<usize>], start: usize, end: usize) -> Option<Range<usize>> {
     let first = edits.partition_point(|e| e.end < start);
-    edits.get(first).is_some_and(|e| e.start <= end)
+    let count = edits[first..].iter().take_while(|e| e.start <= end).count();
+    (count > 0).then_some(first..first + count)
 }
 
 /// Find the `(` that matches the `)` at `index`.

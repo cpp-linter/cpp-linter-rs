@@ -909,3 +909,123 @@ fn overlapping_parts_of_one_fix() {
     let notes = &file.tidy_advice.as_ref().unwrap().notes;
     assert_eq!(notes[0].skipped_fixes.len(), 1);
 }
+
+/// A fix that overlaps another fix is applied if that other fix is not applied after all
+/// (because its part for another file overlaps a fix there).
+#[test]
+fn overlap_with_dropped_fix() {
+    let tmp = workspace();
+    fs::write(tmp.path().join("other.cpp"), SOURCE).unwrap();
+    let clang_params = ClangParams {
+        repo_root: tmp.path().to_path_buf(),
+        gen_patch: true,
+        ..Default::default()
+    };
+    let files = as_files(vec![
+        FileObj::new(PathBuf::from("fix.cpp")),
+        FileObj::new(PathBuf::from("fix.h")),
+        FileObj::new(PathBuf::from("other.cpp")),
+    ]);
+    let int_x = Replacement {
+        offset: SOURCE.find("int x").unwrap(),
+        length: 3,
+        text: "auto".to_string(),
+    };
+    // this fix's part for the header overlaps the header's own fix, so it is not applied
+    let source = TidyFixes {
+        own: vec![(0, int_x.clone())],
+        others: vec![replace_int(tmp.path(), "long")],
+        ..Default::default()
+    };
+    let header = TidyFixes {
+        own: vec![(0, replace_int(tmp.path(), "short").replacement)],
+        ..Default::default()
+    };
+    // this fix for the source overlaps the source's own fix that is not applied
+    let other = TidyFixes {
+        others: vec![OtherFileFix {
+            path: tmp.path().join("fix.cpp"),
+            replacement: Replacement {
+                text: "long".to_string(),
+                ..int_x
+            },
+            ..header_fix(tmp.path())
+        }],
+        ..Default::default()
+    };
+    let mut logs = vec![vec![], vec![], vec![]];
+    apply_other_file_fixes(
+        &files,
+        &[(0, source), (1, header), (2, other)],
+        &clang_params,
+        &mut logs,
+    )
+    .unwrap();
+    assert_eq!(
+        patched(&files[0]).unwrap(),
+        SOURCE.replace("int x", "long x")
+    );
+    assert!(
+        messages(&logs[0])[0].starts_with("Not applying the fix"),
+        "{logs:#?}"
+    );
+    assert_eq!(messages(&logs[2]).len(), 1, "{logs:#?}");
+    assert!(
+        messages(&logs[2])[0].starts_with("Applying the fix"),
+        "{logs:#?}"
+    );
+}
+
+/// A fix for another file is not applied if the separator it leaves behind (which is
+/// removed like `clang-tidy --fix` does) is outside the changed lines of that file.
+#[test]
+fn separator_outside_changed_lines() {
+    const CTOR: &str = "struct S { S(); };\nstruct T {\n  T() :\n      s() {}\n  S s;\n};\n";
+    let tmp = workspace();
+    fs::write(tmp.path().join("ctor.h"), CTOR).unwrap();
+    let fix = OtherFileFix {
+        path: tmp.path().join("ctor.h"),
+        diagnostic: "readability-redundant-member-init".to_string(),
+        replacement: Replacement {
+            offset: CTOR.find("s()").unwrap(),
+            length: 3,
+            text: String::new(),
+        },
+        ..header_fix(tmp.path())
+    };
+    let run = |added_lines: Vec<u32>| {
+        let clang_params = ClangParams {
+            repo_root: tmp.path().to_path_buf(),
+            gen_patch: true,
+            lines_changed_only: LinesChangedOnly::On,
+            ..Default::default()
+        };
+        let mut source = FileObj::from(PathBuf::from("fix.cpp"), vec![2], vec![2..=2]);
+        source.tidy_advice = Some(TidyAdvice {
+            notes: vec![source_note()],
+            ..Default::default()
+        });
+        let files = as_files(vec![
+            source,
+            FileObj::from(PathBuf::from("ctor.h"), added_lines, vec![1..=6]),
+        ]);
+        let fixes = TidyFixes {
+            others: vec![fix.clone()],
+            ..Default::default()
+        };
+        let mut logs = vec![vec![], vec![]];
+        apply_other_file_fixes(&files, &[(0, fixes)], &clang_params, &mut logs).unwrap();
+        (patched(&files[1]), messages(&logs[0]).join("\n"))
+    };
+    // only line 4 changed, but the fix also removes the `:` on line 3
+    let (patched, logs) = run(vec![4]);
+    assert_eq!(patched, None);
+    assert!(logs.contains("`--lines-changed-only`"), "{logs}");
+    // both lines changed
+    let (patched, logs) = run(vec![3, 4]);
+    assert_eq!(
+        patched.unwrap(),
+        CTOR.replace(" :\n      s() {}", " \n       {}"),
+        "{logs}"
+    );
+}
