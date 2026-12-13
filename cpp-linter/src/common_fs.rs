@@ -12,6 +12,7 @@ use std::{
 use gix_imara_diff::{
     BasicLineDiffPrinter, Diff, Hunk, InternedInput, UnifiedDiffConfig, UnifiedDiffPrinter,
 };
+use sha2::{Digest, Sha256};
 
 use crate::{
     clang_tools::{
@@ -86,6 +87,12 @@ pub struct FileObj {
 
     /// A path to a cached file with all/any patches applied.
     pub(crate) patched_path: Option<PathBuf>,
+
+    /// A SHA-256 digest of the file's contents when the analysis started.
+    ///
+    /// [`FileObj::apply_fixes()`] refuses to write the fixes if the file has changed since,
+    /// because the fixes were made for the old contents.
+    pub(crate) analyzed_digest: Option<[u8; 32]>,
 }
 
 impl FileObj {
@@ -101,6 +108,7 @@ impl FileObj {
             format_advice: None,
             tidy_advice: None,
             patched_path: None,
+            analyzed_digest: None,
         }
     }
 
@@ -124,6 +132,7 @@ impl FileObj {
             format_advice: None,
             tidy_advice: None,
             patched_path: None,
+            analyzed_digest: None,
         }
     }
 
@@ -248,10 +257,26 @@ impl FileObj {
         if patched == original {
             return Ok(false);
         }
-        write_atomically(&file_path, &patched).map_err(|e| {
-            FileObjError::ApplyFixesFailed(self.name.to_string_lossy().replace('\\', "/"), e)
-        })?;
+        let failed =
+            |e| FileObjError::ApplyFixesFailed(self.name.to_string_lossy().replace('\\', "/"), e);
+        if self
+            .analyzed_digest
+            .is_some_and(|digest| digest != <[u8; 32]>::from(Sha256::digest(&original)))
+        {
+            return Err(failed(std::io::Error::other(
+                "the file changed after it was analyzed",
+            )));
+        }
+        write_atomically(&file_path, &patched).map_err(failed)?;
         Ok(true)
+    }
+
+    /// Remember the file's current contents as the ones that the analysis sees
+    /// (see [`FileObj::analyzed_digest`]).
+    pub(crate) fn record_analyzed_contents(&mut self, repo_root: &Path) {
+        self.analyzed_digest = fs::read(repo_root.join(&self.name))
+            .ok()
+            .map(|contents| Sha256::digest(contents).into());
     }
 
     /// Read the original and cached patched contents of this file (if any) as bytes.
@@ -1134,6 +1159,28 @@ mod test {
         assert_eq!(fs::read(&file_path).unwrap(), patched);
         // applied once
         assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+
+        // the fixes are written only over the contents that were analyzed
+        fs::write(&file_path, original).unwrap();
+        file_obj.record_analyzed_contents(repo_root.path());
+        fs::write(&file_path, b"int  b;\n").unwrap();
+        let message = file_obj
+            .apply_fixes(repo_root.path())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            message,
+            "Failed to apply the fixes to gbk.cpp: the file changed after it was analyzed"
+        );
+        assert_eq!(fs::read(&file_path).unwrap(), b"int  b;\n");
+        fs::write(&file_path, original).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).unwrap());
+        assert_eq!(fs::read(&file_path).unwrap(), patched);
+        // a file that can't be read when the analysis starts is not checked
+        file_obj.name = PathBuf::from("missing.cpp");
+        file_obj.record_analyzed_contents(repo_root.path());
+        assert!(file_obj.analyzed_digest.is_none());
+        file_obj.name = PathBuf::from("gbk.cpp");
 
         // a read-only file is not replaced
         fs::write(&file_path, original).unwrap();
