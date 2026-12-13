@@ -322,7 +322,8 @@ impl From<&Cli> for ClangParams {
             repo_root: args.source_options.repo_root.clone(),
             gen_patch: args.feedback_options.is_pr_review()
                 || args.feedback_options.gen_patch
-                || args.feedback_options.gen_patch_path.is_some(),
+                || args.feedback_options.gen_patch_path.is_some()
+                || args.feedback_options.fix,
         }
     }
 }

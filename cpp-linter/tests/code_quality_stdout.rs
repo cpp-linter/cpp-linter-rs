@@ -30,7 +30,7 @@ fn code_quality_to_stdout_is_valid_json() {
             "--tidy-checks=-*,readability-braces-around-statements".to_string(),
             "--code-quality-file=-".to_string(),
             // the generated patch must not be printed to stdout either
-            "--fix".to_string(),
+            "--gen-patch".to_string(),
             "demo.cpp".to_string(),
         ])
         .output()

@@ -4,7 +4,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 // non-std crates
@@ -114,6 +114,14 @@ async fn analyze_files(
 ) -> Result<Vec<Logs>, ClangTaskError> {
     let mut logs = vec![Logs::new(); files.len()];
 
+    if clang_params.gen_patch {
+        // So that `--fix` can tell if a file changes while it is analyzed.
+        for file in files {
+            file.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .record_analyzed_contents(&clang_params.repo_root);
+        }
+    }
     let mut executors = JoinSet::new();
     for (index, file) in files.iter().enumerate() {
         let (file, params) = (file.clone(), clang_params.clone());

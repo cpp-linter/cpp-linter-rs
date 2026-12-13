@@ -12,6 +12,7 @@ use std::{
 use gix_imara_diff::{
     BasicLineDiffPrinter, Diff, Hunk, InternedInput, UnifiedDiffConfig, UnifiedDiffPrinter,
 };
+use sha2::{Digest, Sha256};
 
 use crate::{
     clang_tools::{
@@ -22,6 +23,43 @@ use crate::{
     cli::LinesChangedOnly,
     error::FileObjError,
 };
+
+/// Replace the contents of the file at `path` (or of the file a symlink at `path` points to).
+///
+/// The contents are written to a temporary file next to it first, which then replaces
+/// it, so a failed write (eg. a full disk) leaves the file as it was.
+/// A read-only file is not replaced.
+fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let target = fs::canonicalize(path)?;
+    let permissions = fs::metadata(&target)?.permissions();
+    if permissions.readonly() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
+    }
+    let mut tmp = target.clone().into_os_string();
+    tmp.push(format!(".{}.cpp-linter.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let result = write_private(&tmp, contents)
+        .and_then(|_| fs::set_permissions(&tmp, permissions))
+        .and_then(|_| fs::rename(&tmp, &target));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Write `contents` to the file at `path`, creating it so that only its owner can read it
+/// (on Unix), because the contents are not meant for others before the permissions of
+/// the file they replace are applied.
+fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(contents)
+}
 
 /// A structure to represent a file's path and line changes.
 #[derive(Debug, Clone)]
@@ -46,6 +84,12 @@ pub struct FileObj {
 
     /// A path to a cached file with all/any patches applied.
     pub(crate) patched_path: Option<PathBuf>,
+
+    /// A SHA-256 digest of the file's contents when the analysis started.
+    ///
+    /// [`FileObj::apply_fixes()`] refuses to write the fixes if the file has changed since,
+    /// because the fixes were made for the old contents.
+    pub(crate) analyzed_digest: Option<[u8; 32]>,
 }
 
 impl FileObj {
@@ -61,6 +105,7 @@ impl FileObj {
             format_advice: None,
             tidy_advice: None,
             patched_path: None,
+            analyzed_digest: None,
         }
     }
 
@@ -84,6 +129,7 @@ impl FileObj {
             format_advice: None,
             tidy_advice: None,
             patched_path: None,
+            analyzed_digest: None,
         }
     }
 
@@ -191,6 +237,43 @@ impl FileObj {
         let file_name = self.name.to_string_lossy().replace("\\", "/");
         Self::append_patch(&file_name, &contents, &input, &diff, patch_path)?;
         Ok(())
+    }
+
+    /// Write this file's cached fixes (if any) to the file itself in `repo_root` (`--fix`).
+    ///
+    /// The file then has the same contents as after applying its part of the patch
+    /// that [`FileObj::maybe_append_patch()`] writes.
+    /// Returns `true` if the file was changed.
+    pub fn apply_fixes(&self, repo_root: &Path) -> Result<bool, FileObjError> {
+        let Some(patched_path) = self.patched_path.as_ref().filter(|path| path.is_file()) else {
+            return Ok(false);
+        };
+        let patched = fs::read(patched_path).map_err(FileObjError::ReadFile)?;
+        let file_path = repo_root.join(&self.name);
+        let original = fs::read(&file_path).map_err(FileObjError::ReadFile)?;
+        if patched == original {
+            return Ok(false);
+        }
+        let failed =
+            |e| FileObjError::ApplyFixesFailed(self.name.to_string_lossy().replace('\\', "/"), e);
+        if self
+            .analyzed_digest
+            .is_some_and(|digest| digest != <[u8; 32]>::from(Sha256::digest(&original)))
+        {
+            return Err(failed(std::io::Error::other(
+                "the file changed after it was analyzed",
+            )));
+        }
+        write_atomically(&file_path, &patched).map_err(failed)?;
+        Ok(true)
+    }
+
+    /// Remember the file's current contents as the ones that the analysis sees
+    /// (see [`FileObj::analyzed_digest`]).
+    pub(crate) fn record_analyzed_contents(&mut self, repo_root: &Path) {
+        self.analyzed_digest = fs::read(repo_root.join(&self.name))
+            .ok()
+            .map(|contents| Sha256::digest(contents).into());
     }
 
     /// Read the original and cached patched contents of this file (if any) as bytes.
@@ -1041,6 +1124,116 @@ mod test {
             .make_suggestions_from_patch(&mut review_comments, false, repo_root.path(), &patch_path)
             .unwrap();
         assert!(review_comments.not_posted.is_empty());
+    }
+
+    /// The temporary file for `--fix` is created readable by its owner only.
+    #[cfg(unix)]
+    #[test]
+    fn write_private_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("a.cpp.1.cpp-linter.tmp");
+        super::write_private(&path, b"int a;\n").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"int a;\n");
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    /// `--fix` writes the cached fixes to the file byte for byte (here: GBK),
+    /// and leaves a file without fixes alone.
+    #[test]
+    fn apply_fixes() {
+        let repo_root = TempDir::new().unwrap();
+        let file_name = PathBuf::from("gbk.cpp");
+        let original: &[u8] = b"// \xd6\xd0\xce\xc4\nint  a;\n";
+        let patched: &[u8] = b"// \xd6\xd0\xce\xc4\nint a;\n";
+        let file_path = repo_root.path().join(&file_name);
+        fs::write(&file_path, original).unwrap();
+        let mut file_obj = FileObj::new(file_name);
+
+        // no cached fixes
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+        // the cached path is not a file
+        file_obj.patched_path = Some(repo_root.path().to_path_buf());
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+        assert_eq!(fs::read(&file_path).unwrap(), original);
+
+        let patched_file = NamedTempFile::new().unwrap();
+        fs::write(patched_file.path(), original).unwrap();
+        file_obj.patched_path = Some(patched_file.path().to_path_buf());
+        // nothing to fix
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+
+        fs::write(patched_file.path(), patched).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).unwrap());
+        assert_eq!(fs::read(&file_path).unwrap(), patched);
+        // applied once
+        assert!(!file_obj.apply_fixes(repo_root.path()).unwrap());
+
+        // the fixes are written only over the contents that were analyzed
+        fs::write(&file_path, original).unwrap();
+        file_obj.record_analyzed_contents(repo_root.path());
+        fs::write(&file_path, b"int  b;\n").unwrap();
+        let message = file_obj
+            .apply_fixes(repo_root.path())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            message,
+            "Failed to apply the fixes to gbk.cpp: the file changed after it was analyzed"
+        );
+        assert_eq!(fs::read(&file_path).unwrap(), b"int  b;\n");
+        fs::write(&file_path, original).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).unwrap());
+        assert_eq!(fs::read(&file_path).unwrap(), patched);
+        // a file that can't be read when the analysis starts is not checked
+        file_obj.name = PathBuf::from("missing.cpp");
+        file_obj.record_analyzed_contents(repo_root.path());
+        assert!(file_obj.analyzed_digest.is_none());
+        file_obj.name = PathBuf::from("gbk.cpp");
+
+        // a read-only file is not replaced
+        fs::write(&file_path, original).unwrap();
+        let mut perms = fs::metadata(&file_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&file_path, perms.clone()).unwrap();
+        let result = file_obj.apply_fixes(repo_root.path());
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(&file_path, perms).unwrap();
+        let message = result.unwrap_err().to_string();
+        assert!(
+            message.starts_with("Failed to apply the fixes to gbk.cpp"),
+            "{message}"
+        );
+        assert_eq!(fs::read(&file_path).unwrap(), original);
+
+        // the new contents can't be written (the temporary file's path is a folder),
+        // so the file is left as it was
+        let tmp = repo_root
+            .path()
+            .join(format!("gbk.cpp.{}.cpp-linter.tmp", std::process::id()));
+        fs::create_dir(&tmp).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).is_err());
+        assert_eq!(fs::read(&file_path).unwrap(), original);
+        fs::remove_dir(&tmp).unwrap();
+
+        // a symlink is kept, and the file it points to is fixed
+        #[cfg(unix)]
+        {
+            let link_name = PathBuf::from("link.cpp");
+            std::os::unix::fs::symlink(&file_path, repo_root.path().join(&link_name)).unwrap();
+            let mut link_obj = FileObj::new(link_name.clone());
+            link_obj.patched_path = file_obj.patched_path.clone();
+            assert!(link_obj.apply_fixes(repo_root.path()).unwrap());
+            let link_path = repo_root.path().join(&link_name);
+            assert!(fs::symlink_metadata(&link_path).unwrap().is_symlink());
+            assert_eq!(fs::read(&file_path).unwrap(), patched);
+        }
+
+        // the file is gone
+        fs::remove_file(&file_path).unwrap();
+        assert!(file_obj.apply_fixes(repo_root.path()).is_err());
     }
 
     /// Patches and suggestions for a file whose last line has no line break.
