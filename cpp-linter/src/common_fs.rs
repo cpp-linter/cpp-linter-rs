@@ -41,13 +41,24 @@ fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let mut tmp = target.clone().into_os_string();
     tmp.push(format!(".{}.cpp-linter.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
-    let result = fs::write(&tmp, contents)
+    let result = write_private(&tmp, contents)
         .and_then(|_| fs::set_permissions(&tmp, permissions))
         .and_then(|_| fs::rename(&tmp, &target));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// Write `contents` to the file at `path`, creating it so that only its owner can read it
+/// (on Unix), because the contents are not meant for others before the permissions of
+/// the file they replace are applied.
+fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(contents)
 }
 
 /// A structure to represent a file's path and line changes.
@@ -1113,6 +1124,19 @@ mod test {
             .make_suggestions_from_patch(&mut review_comments, false, repo_root.path(), &patch_path)
             .unwrap();
         assert!(review_comments.not_posted.is_empty());
+    }
+
+    /// The temporary file for `--fix` is created readable by its owner only.
+    #[cfg(unix)]
+    #[test]
+    fn write_private_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("a.cpp.1.cpp-linter.tmp");
+        super::write_private(&path, b"int a;\n").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"int a;\n");
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     /// `--fix` writes the cached fixes to the file byte for byte (here: GBK),
