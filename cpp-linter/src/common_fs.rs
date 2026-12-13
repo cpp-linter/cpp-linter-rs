@@ -765,7 +765,7 @@ mod test {
                 TidyNotification {
                     skipped_fixes: vec![SkippedFix {
                         file: "test_file.h".to_string(),
-                        reason: "it is not one of the analyzed files".to_string(),
+                        reason: "that file is not one of the analyzed files".to_string(),
                     }],
                     ..note(3, vec!["line3".to_string()])
                 },
@@ -804,8 +804,8 @@ mod test {
         // The comment is shown under the line, so the code snippet is left out.
         assert!(!new_suggestion.suggestion.contains("line3"));
         assert!(!new_suggestion.suggestion.contains("test_file.cpp:3"));
-        let skipped = "Part of this fix was not applied to `test_file.h` \
-            because it is not one of the analyzed files.";
+        let skipped = "This fix was not applied because it also changes `test_file.h`, \
+            and that file is not one of the analyzed files.";
         assert!(
             new_suggestion
                 .suggestion

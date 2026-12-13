@@ -19,7 +19,7 @@ use crate::{
 use super::{
     CLANG_DIAGNOSTICS_URL, ClangCaptureError, CompilationUnit, ExportedFixes, FixPaths,
     NOTE_HEADER, OtherFileFix, Replacement, TidyAdvice, TidyNotification, apply_fixes,
-    run_clang_tidy, tally_tidy_advice, tidy_failure,
+    other_files::FixedLine, run_clang_tidy, tally_tidy_advice, tidy_failure,
 };
 
 #[test]
@@ -329,7 +329,7 @@ fn suggestion_help_lists_a_multi_line_fix_once() {
     let mut note = dummy_note("demo.cpp", vec![5, 6]);
     note.skipped_fixes.push(SkippedFix {
         file: "demo.h".to_string(),
-        reason: "it is not one of the analyzed files".to_string(),
+        reason: "that file is not one of the analyzed files".to_string(),
     });
     let advice = TidyAdvice {
         notes: vec![note],
@@ -337,7 +337,10 @@ fn suggestion_help_lists_a_multi_line_fix_once() {
     };
     let help = advice.get_suggestion_help(1, 10);
     assert_eq!(help.matches("a dummy rationale").count(), 1);
-    assert_eq!(help.matches("/m/w.png\"> Part of this fix").count(), 1);
+    assert_eq!(
+        help.matches("/m/w.png\"> This fix was not applied").count(),
+        1
+    );
     // The note is still listed when only one of its fixed lines is in the hunk.
     let help = advice.get_suggestion_help(6, 8);
     assert_eq!(help.matches("a dummy rationale").count(), 1);
@@ -350,7 +353,7 @@ fn suggestion_help_with_skipped_fixes() {
     let mut note = dummy_note("demo.cpp", vec![5]);
     note.skipped_fixes.push(SkippedFix {
         file: "demo.h".to_string(),
-        reason: "it is not one of the analyzed files".to_string(),
+        reason: "that file is not one of the analyzed files".to_string(),
     });
     let advice = TidyAdvice {
         notes: vec![note],
@@ -358,8 +361,8 @@ fn suggestion_help_with_skipped_fixes() {
     };
     let help = advice.get_suggestion_help(5, 5);
     assert!(help.contains(
-        "/m/w.png\"> Part of this fix was not applied to `demo.h` \
-        because it is not one of the analyzed files.\n"
+        "/m/w.png\"> This fix was not applied because it also changes `demo.h`, \
+        and that file is not one of the analyzed files.\n"
     ));
 }
 
@@ -669,16 +672,44 @@ Diagnostics:
           Offset:          7
           Length:          3
           ReplacementText: "auto\nx"
-        # an overlapping fix is ignored
+    Level:           Warning
+    BuildDirectory:  '{build_dir}'
+  # a fix with an out-of-bounds part is ignored, with its part for another file
+  - DiagnosticName:  modernize-use-auto
+    DiagnosticMessage:
+      Message:         'another rationale'
+      FilePath:        '{target}'
+      FileOffset:      0
+      Replacements:
         - FilePath:        '{target}'
-          Offset:          8
-          Length:          1
-          ReplacementText: 'overlap'
-        # out-of-bounds fix is ignored
+          Offset:          0
+          Length:          4
+          ReplacementText: 'nope'
         - FilePath:        '{target}'
           Offset:          100
           Length:          1
           ReplacementText: 'oob'
+        - FilePath:        'fix.h'
+          Offset:          4
+          Length:          1
+          ReplacementText: 'nope'
+    Level:           Warning
+    BuildDirectory:  '{build_dir}'
+  # a fix that overlaps another fix is ignored, with its part for another file
+  - DiagnosticName:  readability-identifier-naming
+    DiagnosticMessage:
+      Message:         'an overlapping fix'
+      FilePath:        '{target}'
+      FileOffset:      8
+      Replacements:
+        - FilePath:        '{target}'
+          Offset:          8
+          Length:          1
+          ReplacementText: 'overlap'
+        - FilePath:        'fix.h'
+          Offset:          8
+          Length:          1
+          ReplacementText: 'nope'
     Level:           Warning
     BuildDirectory:  '{build_dir}'
 ...
@@ -695,7 +726,7 @@ fn apply_exported_fixes() {
     let target = tmp.path().join("demo.cpp");
     let content = b"line\n  int y;\n";
     let fixes: ExportedFixes = serde_saphyr::from_str(&dummy_fixes(&target)).unwrap();
-    assert_eq!(fixes.diagnostics.len(), 1);
+    assert_eq!(fixes.diagnostics.len(), 3);
     let mut notes = vec![dummy_note("demo.cpp", vec![])];
     notes[0].line = 2;
     let mut logs = vec![];
@@ -706,13 +737,25 @@ fn apply_exported_fixes() {
     let messages = logs.into_iter().map(|(_, msg)| msg).collect::<Vec<_>>();
     assert_eq!(messages.len(), 2, "{messages:#?}");
     assert!(messages[0].contains("out of bounds"));
-    assert!(messages[1].contains("overlaps"));
+    assert!(
+        messages[1].contains("readability-identifier-naming because it overlaps"),
+        "{messages:#?}"
+    );
+    // the fixes with an out-of-bounds or overlapping part are not applied at all
+    assert!(tidy_fixes.own.iter().all(|(id, _)| *id == 0));
+    assert_eq!(
+        tidy_fixes.fixed,
+        vec![FixedLine::new(0, &notes[0], 2)],
+        "{:#?}",
+        tidy_fixes.fixed
+    );
     // the fix for another file is not applied, but returned
     assert_eq!(
         tidy_fixes.others,
         vec![OtherFileFix {
             path: tmp.path().join("fix.h"),
             diagnostic: "modernize-use-auto".to_string(),
+            id: 0,
             replacement: Replacement {
                 offset: 0,
                 length: 4,
@@ -1111,6 +1154,21 @@ fn pointee_made_const_once() {
     );
     assert!(logs.is_empty(), "{logs:#?}");
 
+    // if the fix of readability-non-const-parameter is not applied (a part of it is out
+    // of bounds), the skipped diagnostic is not fixed either, whichever comes first
+    let broken = insert_diag(
+        "readability-non-const-parameter",
+        "pointer parameter 'p' can be pointer to const",
+        30,
+        &[(8, "const "), (25, "const "), (999, "const ")],
+    );
+    for diagnostics in [[&pointee, &broken], [&broken, &pointee]] {
+        let (patched, logs, notes) = apply(&diagnostics);
+        assert_eq!(patched.as_bytes(), content);
+        assert!(notes.iter().all(|n| n.fixed_lines.is_empty()), "{notes:#?}");
+        assert_eq!(logs.len(), 2, "{logs:#?}");
+    }
+
     // readability-non-const-parameter about another parameter does not matter
     let other = insert_diag(
         "readability-non-const-parameter",
@@ -1153,5 +1211,209 @@ fn tidy_fixes_add_const_once() {
     assert!(
         notes.iter().all(|note| !note.fixed_lines.is_empty()),
         "{notes:#?}"
+    );
+}
+
+/// The fixes of several checks are applied to the cached copy the way
+/// `clang-tidy --fix` applies them to the file.
+#[test]
+fn fixes_match_clang_tidy_fix() {
+    let cases = [
+        // nested `if` statements get a closing brace each
+        (
+            "nested.c",
+            "int f(int a, int b) {\n  int r = 0;\n  if (a)\n    if (b)\n      r = 1;\n  return r;\n}\n",
+            "-*,readability-braces-around-statements",
+        ),
+        // removed initializers leave no separators behind
+        (
+            "init.cpp",
+            "struct T {\n  T() : a(0), b(1), c(2) {}\n  int a;\n  int b;\n  int c;\n};\n",
+            "-*,modernize-use-default-member-init",
+        ),
+        (
+            "partial.cpp",
+            "struct S {\n  S();\n};\nstruct T {\n  T(int v) : a(v), s() {}\n  int a;\n  S s;\n};\n",
+            "-*,readability-redundant-member-init",
+        ),
+        (
+            "ctor.cpp",
+            "struct S {\n  S();\n};\nstruct T {\n  T() try : s() {} catch (...) {}\n  \
+            T(int x) noexcept(noexcept(int{})) : s() {}\n  T(int x, int y = int{0}) : s() {}\n  \
+            S s;\n};\n",
+            "-*,readability-redundant-member-init",
+        ),
+        (
+            "assert.cpp",
+            "static_assert(sizeof(int) >= 4, \"\");\n",
+            "-*,modernize-unary-static-assert",
+        ),
+        // fixes that insert text at the same offset keep clang-tidy's order
+        (
+            "order.cpp",
+            "class C {\npublic:\n  int get_size();\nprivate:\n  int total = 0;\n};\n\
+            int C::get_size() { return total; }\n",
+            "-*,modernize-use-trailing-return-type,readability-make-member-function-const",
+        ),
+    ];
+    let tidy = get_tidy_exe();
+    for (name, source, checks) in cases {
+        let tmp = tempfile::TempDir::with_prefix("cpp-linter-unit-tests_").unwrap();
+        fs::write(tmp.path().join(name), source).unwrap();
+        let mut clang_params = make_clang_params(tmp.path(), Some(tidy.clone()));
+        clang_params.tidy_checks = checks.to_string();
+        clang_params.extra_args = vec!["-std=c++17".to_string()];
+        if name.ends_with(".c") {
+            clang_params.extra_args.clear();
+        }
+        clang_params.gen_patch = true;
+        let file = Mutex::new(FileObj::new(PathBuf::from(name)));
+        let mut file = file.lock().unwrap();
+        run_clang_tidy(&mut file, &clang_params).unwrap();
+        let patched = fs::read_to_string(file.patched_path.as_ref().unwrap()).unwrap();
+        // the worktree is untouched
+        assert_eq!(fs::read_to_string(tmp.path().join(name)).unwrap(), source);
+
+        // let clang-tidy fix a copy
+        let fixed_dir = tmp.path().join("fixed");
+        fs::create_dir(&fixed_dir).unwrap();
+        fs::write(fixed_dir.join(name), source).unwrap();
+        let mut cmd = std::process::Command::new(&tidy);
+        cmd.current_dir(&fixed_dir)
+            .args(["-checks", checks, "-fix"])
+            .args(
+                clang_params
+                    .extra_args
+                    .iter()
+                    .map(|a| format!("--extra-arg={a}")),
+            )
+            .arg(name);
+        let output = cmd.output().unwrap();
+        let expected = fs::read_to_string(fixed_dir.join(name)).unwrap();
+        assert_ne!(
+            expected,
+            source,
+            "clang-tidy did not fix {name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(patched, expected, "{name}");
+    }
+}
+
+/// Fixes that can't be applied are skipped, and the rest are kept.
+#[test]
+fn patch_content_skips_bad_fixes() {
+    use super::{other_files::Replacement, patch_content};
+    let fix = |offset, length, text: &str| Replacement {
+        offset,
+        length,
+        text: text.to_string(),
+    };
+    let mut logs = vec![];
+    let patched = patch_content(
+        b"int a = 1;",
+        &[
+            fix(8, 1, "2"),
+            fix(8, 1, "2"),
+            fix(8, 2, "3;"),
+            fix(9, 5, ""),
+            fix(usize::MAX, 1, ""),
+            fix(0, 0, "const "),
+        ],
+        Path::new("a.c"),
+        &mut logs,
+    );
+    assert_eq!(patched, b"const int a = 2;");
+    let messages = logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>();
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert!(messages[0].starts_with("Skipping a fix that overlaps another fix in a.c"));
+    assert!(messages[1].starts_with("Skipping a fix that is out of bounds of a.c"));
+    assert!(messages[2].starts_with("Skipping a fix that is out of bounds of a.c"));
+}
+
+/// A comment between two removed separators is removed with them,
+/// and found in the original content.
+#[test]
+fn removed_comment_in_original_content() {
+    use super::{RemovedSeparator, patch_content_traced};
+    let content = "int v;\nT() : a(0) /**/ , b(1) {}\n";
+    let delete = |at: &str| Replacement {
+        offset: content.find(at).unwrap(),
+        length: at.len(),
+        text: String::new(),
+    };
+    let replacements = [
+        Replacement {
+            offset: 0,
+            length: 3,
+            text: "long".to_string(),
+        },
+        delete("a(0)"),
+        delete("b(1)"),
+    ];
+    let (patched, removed) = patch_content_traced(
+        content.as_bytes(),
+        &replacements,
+        Path::new("x"),
+        &mut vec![],
+    );
+    assert_eq!(String::from_utf8(patched).unwrap(), "long v;\nT()   {}\n");
+    let comment = content.find("/**/").unwrap();
+    assert_eq!(
+        removed,
+        vec![
+            RemovedSeparator {
+                offset: content.find(" :").unwrap() + 1,
+                with: (comment..comment + 4).collect(),
+                next_to: vec![1, 2],
+            },
+            RemovedSeparator {
+                offset: content.find(" ,").unwrap() + 1,
+                with: vec![],
+                next_to: vec![1],
+            },
+        ]
+    );
+}
+
+/// The separators removed after the fixes are applied are found in the original content.
+#[test]
+fn removed_separators_in_original_content() {
+    use super::{RemovedSeparator, patch_content_traced};
+    let content = "int v;\nT() : s() {}\nU(), :x\n";
+    let replacement = |at: &str, length: usize, text: &str| Replacement {
+        offset: content.find(at).unwrap(),
+        length,
+        text: text.to_string(),
+    };
+    let replacements = [
+        // shifts what follows
+        replacement("int", 3, "long"),
+        // deletes the only initializer, so the `:` before it is removed
+        replacement("s()", 3, ""),
+        // inserts text with separators of its own
+        replacement(":x", 0, "f(, a)"),
+    ];
+    let mut logs = vec![];
+    let (patched, removed) =
+        patch_content_traced(content.as_bytes(), &replacements, Path::new("x"), &mut logs);
+    assert_eq!(
+        String::from_utf8(patched).unwrap(),
+        "long v;\nT()   {}\nU(), f( a):x\n"
+    );
+    assert_eq!(
+        removed,
+        vec![
+            RemovedSeparator {
+                offset: content.find(" :").unwrap() + 1,
+                with: vec![],
+                next_to: vec![1],
+            },
+            RemovedSeparator {
+                offset: content.find(":x").unwrap(),
+                with: vec![],
+                next_to: vec![2],
+            },
+        ]
     );
 }
