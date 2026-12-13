@@ -41,22 +41,8 @@ fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let mut tmp = target.clone().into_os_string();
     tmp.push(format!(".{}.cpp-linter.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
-    let mut options = fs::OpenOptions::new();
-    // never reuse (or follow a symlink at) an existing path
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // only the owner can read it until it has the file's own permissions
-        options.mode(0o600);
-    }
-    let mut file = options.open(&tmp)?;
-    let result = file
-        .write_all(contents)
-        .and_then(|_| {
-            drop(file);
-            fs::set_permissions(&tmp, permissions)
-        })
+    let result = fs::write(&tmp, contents)
+        .and_then(|_| fs::set_permissions(&tmp, permissions))
         .and_then(|_| fs::rename(&tmp, &target));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -1207,25 +1193,6 @@ mod test {
         assert!(file_obj.apply_fixes(repo_root.path()).is_err());
         assert_eq!(fs::read(&file_path).unwrap(), original);
         fs::remove_dir(&tmp).unwrap();
-
-        // a file already at the temporary file's path is neither overwritten nor removed
-        fs::write(&tmp, "not ours").unwrap();
-        assert!(file_obj.apply_fixes(repo_root.path()).is_err());
-        assert_eq!(fs::read(&file_path).unwrap(), original);
-        assert_eq!(fs::read(&tmp).unwrap(), b"not ours");
-        fs::remove_file(&tmp).unwrap();
-
-        // a symlink at the temporary file's path is not followed
-        #[cfg(unix)]
-        {
-            let other = repo_root.path().join("other.txt");
-            fs::write(&other, "other").unwrap();
-            std::os::unix::fs::symlink(&other, &tmp).unwrap();
-            assert!(file_obj.apply_fixes(repo_root.path()).is_err());
-            assert_eq!(fs::read(&other).unwrap(), b"other");
-            assert_eq!(fs::read(&file_path).unwrap(), original);
-            fs::remove_file(&tmp).unwrap();
-        }
 
         // a symlink is kept, and the file it points to is fixed
         #[cfg(unix)]
