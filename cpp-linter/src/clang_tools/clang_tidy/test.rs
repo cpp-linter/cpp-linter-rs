@@ -19,7 +19,7 @@ use crate::{
 use super::{
     CLANG_DIAGNOSTICS_URL, ClangCaptureError, CompilationUnit, ExportedFixes, FixPaths,
     NOTE_HEADER, OtherFileFix, Replacement, TidyAdvice, TidyNotification, apply_fixes,
-    other_files::FixedLine, run_clang_tidy, tally_tidy_advice, tidy_failure,
+    other_files::FixedLine, parse_exported_fixes, run_clang_tidy, tally_tidy_advice, tidy_failure,
 };
 
 #[test]
@@ -1416,4 +1416,25 @@ fn removed_separators_in_original_content() {
             },
         ]
     );
+}
+
+#[test]
+fn parse_large_exported_fixes() {
+    // more nodes than the YAML parser allows by default (250,000)
+    let diagnostic = "  - DiagnosticName: readability-braces-around-statements
+    DiagnosticMessage:
+      Message: statement should be inside braces
+      FilePath: ./onelua.c
+      FileOffset: 6489
+      Replacements: []
+      Ranges:
+        - FilePath: ./onelua.c
+          FileOffset: 6489
+          Length: 1
+    Level: Warning
+    BuildDirectory: /tmp
+";
+    let yml = format!("---\nDiagnostics:\n{}...\n", diagnostic.repeat(20_000));
+    let fixes = parse_exported_fixes(Some(&yml), Path::new("onelua.c.fixes.yml")).unwrap();
+    assert_eq!(fixes.diagnostics.len(), 20_000);
 }

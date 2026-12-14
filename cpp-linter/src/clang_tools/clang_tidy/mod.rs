@@ -962,9 +962,16 @@ fn parse_exported_fixes(
     let Some(yml) = yml else {
         return Ok(ExportedFixes::default());
     };
-    serde_saphyr::from_str(yml).map_err(|e| ClangCaptureError::ParseFixesFailed {
-        file_name: fixes_path.to_string_lossy().to_string(),
-        source: Box::new(e),
+    // The parser's default budget (eg. 250,000 nodes) guards against untrusted input.
+    // This file comes from clang-tidy, and a large TU (like an amalgamated source file)
+    // can easily exceed that budget.
+    let mut options = serde_saphyr::Options::default();
+    options.budget = None;
+    serde_saphyr::from_str_with_options(yml, options).map_err(|e| {
+        ClangCaptureError::ParseFixesFailed {
+            file_name: fixes_path.to_string_lossy().to_string(),
+            source: Box::new(e),
+        }
     })
 }
 
