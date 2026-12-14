@@ -384,6 +384,9 @@ def main() -> int:
     # So that exit code 1 from cpp-linter only means it stopped on an error.
     for var in ("CPP_LINTER_STRICT_EXIT", "PRE_COMMIT"):
         os.environ.pop(var, None)
+    # In CI, cpp-linter writes its outputs there; many runs at once garble that file.
+    if "GITHUB_OUTPUT" in os.environ:
+        os.environ["GITHUB_OUTPUT"] = os.devnull
     args.cpp_linter = args.cpp_linter.resolve()
     args.clang_tidy_dir = args.clang_tidy_dir.resolve()
     work = args.work.resolve()
