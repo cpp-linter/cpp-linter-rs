@@ -1,3 +1,7 @@
+---
+title: C/C++ linter CLI for clang-format and clang-tidy
+---
+
 <!-- markdownlint-disable MD041 MD053 -->
 
 [file-annotations]: cli.md#-a-file-annotations
