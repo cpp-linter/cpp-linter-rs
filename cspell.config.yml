@@ -137,6 +137,7 @@ words:
   - startswith
   - stddef
   - superfences
+  - Swatinem
   - tada
   - taiki
   - tasklist

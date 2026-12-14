@@ -89,11 +89,13 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install ninja
 
-      - name: Cache .cargo locked resources
-        uses: actions/cache@v6.1.0
+      # Caches the crates and the coverage build of the dependencies.
+      # Saved only on main; PRs restore main's cache.
+      - name: Cache cargo builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: ~/.cargo
-          key: ${{ runner.os }}-tests-cargo-${{ hashFiles('Cargo.lock') }}
+          workspaces: ". -> target/llvm-cov-target"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Fetch .cargo locked resources
         run: cargo fetch
 
@@ -109,8 +111,21 @@ jobs:
           name: ${{ needs.seed-build-script.outputs.artifact-name }}
           path: clang-tools-manager
 
+      # The clang tools (v12 to latest) that the tests download.
+      # Saved only on main; PRs restore main's cache.
+      - name: Restore downloaded clang tools
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/cpp-linter-cache
+            !${{ runner.temp }}/cpp-linter-cache/pypi/*.whl
+          key: clang-tools-${{ runner.os }}-${{ hashFiles('clang-tools-manager/static-binaries-index.json') }}
+          restore-keys: clang-tools-${{ runner.os }}-
+
       - name: Run test suite
         shell: nu {0}
+        env:
+          CPP_LINTER_CACHE: ${{ runner.temp }}/cpp-linter-cache
         run: |-
           let version_info = open "clang-tools-manager/static-binaries-index.json"
           mut max_ver = 0
@@ -136,6 +151,15 @@ jobs:
             }
             print "::endgroup::"
           }
+
+      - name: Save downloaded clang tools
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/cpp-linter-cache
+            !${{ runner.temp }}/cpp-linter-cache/pypi/*.whl
+          key: clang-tools-${{ runner.os }}-${{ hashFiles('clang-tools-manager/static-binaries-index.json') }}
 
       - name: Generate Coverage HTML report
         run: nur test html
