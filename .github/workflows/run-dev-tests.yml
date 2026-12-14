@@ -167,7 +167,7 @@ jobs:
 
       # Without the coverage data (*.profraw) of this run.
       - name: Save cargo builds
-        if: true # TEMP: measure warm runs on the PR
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6.1.0
         with:
           path: |
@@ -180,7 +180,7 @@ jobs:
           key: tests-cargo-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Save downloaded clang tools
-        if: true # TEMP: measure warm runs on the PR
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6.1.0
         with:
           path: |
