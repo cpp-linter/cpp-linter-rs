@@ -132,6 +132,13 @@ jobs:
           key: clang-tools-${{ runner.os }}-${{ hashFiles('clang-tools-manager/static-binaries-index.json') }}
           restore-keys: clang-tools-${{ runner.os }}-
 
+      # Tests that look up the clang tools only in PATH (like `use_extra_args`)
+      # then find the downloaded version (named like `clang-tidy-13`),
+      # not the one installed on the runner.
+      - name: Add downloaded clang tools to PATH
+        shell: bash
+        run: echo "${{ runner.temp }}/cpp-linter-cache/bin" >> "$GITHUB_PATH"
+
       - name: Run test suite
         shell: nu {0}
         env:
