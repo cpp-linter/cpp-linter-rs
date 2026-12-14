@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- markdownlint-disable MD024 -->
 
+## [2.0.0-rc.31] - 2026-12-14
+
+### <!-- 1 --> 🚀 Added
+
+- Set every option with a CPP_LINTER_* environment variable by @shenxianpeng in [#637](https://github.com/cpp-linter/cpp-linter-rs/pull/637)
+- Apply the fixes to the files with `--fix` by @shenxianpeng in [#638](https://github.com/cpp-linter/cpp-linter-rs/pull/638)
+
+### <!-- 4 --> 🛠️ Fixed
+
+- Keep the anchor line in suggestions that only insert lines by @shenxianpeng in [#636](https://github.com/cpp-linter/cpp-linter-rs/pull/636)
+- Bump git-bot-feedback to 0.12.6 by @shenxianpeng in [#639](https://github.com/cpp-linter/cpp-linter-rs/pull/639)
+- Apply clang-tidy fixes the way `clang-tidy --fix` does by @shenxianpeng in [#621](https://github.com/cpp-linter/cpp-linter-rs/pull/621)
+- Parse clang-tidy's fixes of a large TU by @shenxianpeng in [#646](https://github.com/cpp-linter/cpp-linter-rs/pull/646)
+
+[2.0.0-rc.31]: https://github.com/cpp-linter/cpp-linter-rs/compare/cpp-linter/v2.0.0-rc.30...cpp-linter/v2.0.0-rc.31
+
+Full commit diff: [`cpp-linter/v2.0.0-rc.30...cpp-linter/v2.0.0-rc.31`][2.0.0-rc.31]
+
 ## [2.0.0-rc.30] - 2026-12-08
 
 ### <!-- 4 --> 🛠️ Fixed

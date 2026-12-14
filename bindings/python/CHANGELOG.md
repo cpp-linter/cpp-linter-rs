@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- markdownlint-disable MD024 -->
 
+## [2.0.0-rc.31] - 2026-12-14
+
+### <!-- 4 --> 🛠️ Fixed
+
+- Read the command line from `sys.argv` by @shenxianpeng in [#635](https://github.com/cpp-linter/cpp-linter-rs/pull/635)
+
+[2.0.0-rc.31]: https://github.com/cpp-linter/cpp-linter-rs/compare/cpp-linter-py/v2.0.0-rc.30...cpp-linter-py/v2.0.0-rc.31
+
+Full commit diff: [`cpp-linter-py/v2.0.0-rc.30...cpp-linter-py/v2.0.0-rc.31`][2.0.0-rc.31]
+
 ## [cpp-linter-py/v2.0.0-rc.27] - 2026-11-24
 
 ### <!-- 4 --> 🛠️ Fixed
