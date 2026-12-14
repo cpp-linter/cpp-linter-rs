@@ -141,9 +141,13 @@ def copy_tree(src: Path, dst: Path) -> None:
         if setup_stamp(dst) == setup_stamp(src):
             return
         shutil.rmtree(dst)
-    shutil.copytree(src, dst, symlinks=True)
-    db = dst / "build" / "compile_commands.json"
+    # Prepared next to `dst` and renamed last, so an unfinished copy is never reused.
+    tmp = dst.with_name(dst.name + ".partial")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(src, tmp, symlinks=True)
+    db = tmp / "build" / "compile_commands.json"
     db.write_text(db.read_text().replace(str(src), str(dst)))
+    tmp.rename(dst)
 
 
 @dataclass
