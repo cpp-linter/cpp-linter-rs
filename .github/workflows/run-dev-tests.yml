@@ -95,7 +95,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target/llvm-cov-target"
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true # TEMP: measure warm runs on the PR
       - name: Fetch .cargo locked resources
         run: cargo fetch
 
@@ -153,7 +153,7 @@ jobs:
           }
 
       - name: Save downloaded clang tools
-        if: github.ref == 'refs/heads/main'
+        if: true # TEMP: measure warm runs on the PR
         uses: actions/cache/save@v6.1.0
         with:
           path: |
