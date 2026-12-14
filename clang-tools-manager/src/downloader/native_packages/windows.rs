@@ -178,6 +178,12 @@ mod tests {
         Broken LLVM.Broken\n";
 
     #[test]
+    fn names() {
+        assert_eq!(WindowsPackageManager::Chocolatey.to_string(), "Chocolatey");
+        assert_eq!(WindowsPackageManager::Winget.to_string(), "Winget");
+    }
+
+    #[test]
     fn choco_listed() {
         let choco = WindowsPackageManager::Chocolatey;
         assert!(choco.is_listed(CHOCO_LIST, "llvm", None));
