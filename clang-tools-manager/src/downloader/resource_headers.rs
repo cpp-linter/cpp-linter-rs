@@ -121,11 +121,29 @@ fn install_staged(
     Ok(())
 }
 
+/// Does the clang-tidy `wheel` have the resource headers (`<package>/data/lib/clang/*/include/stddef.h`)?
+///
+/// Wheels of clang-tidy v14 and older on PyPI do not have them.
+pub fn wheel_has_resource_headers(
+    wheel: &Path,
+    package: &str,
+) -> Result<bool, ResourceHeadersError> {
+    let prefix = format!("{package}/data/lib/clang/");
+    let archive = ZipArchive::new(fs::File::open(wheel)?)?;
+    for name in archive.file_names() {
+        let name = name?;
+        if name.starts_with(&prefix) && name.ends_with("/include/stddef.h") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Extracts the resource headers from a clang-tidy `wheel` (`<package>/data/lib/clang/**`)
 /// into the [`lib_clang_dir()`] of the executable at `bin`.
 ///
-/// Wheels of clang-tidy v15 and older on PyPI do not have the headers.
-/// In that case, a [`ResourceHeadersError::NotFound`] error is returned.
+/// If the `wheel` has no headers (see [`wheel_has_resource_headers()`]),
+/// a [`ResourceHeadersError::NotFound`] error is returned.
 pub fn extract_from_wheel(
     wheel: &Path,
     package: &str,

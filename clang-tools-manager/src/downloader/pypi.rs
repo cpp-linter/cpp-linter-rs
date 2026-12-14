@@ -64,6 +64,12 @@ pub enum PyPiDownloadError {
     /// Errors that occur when extracting clang's resource headers from the downloaded wheel.
     #[error("Failed to extract clang resource headers: {0}")]
     ResourceHeaders(#[from] ResourceHeadersError),
+
+    /// The downloaded clang-tidy wheel has no clang resource headers (like `stddef.h`).
+    ///
+    /// Without them, clang-tidy fails to parse sources that include standard headers.
+    #[error("The {0} wheel has no clang resource headers (like stddef.h)")]
+    NoResourceHeaders(String),
 }
 
 /// Represents the information of a package on PyPI
@@ -540,6 +546,16 @@ impl PyPiDownloader {
             log::info!("Verifying wheel file integrity with digest: {digest:?}");
             digest.verify(&cached_wheel)?;
         }
+        let package = clang_tool.as_str().replace('-', "_");
+        if clang_tool.needs_resource_headers()
+            && !resource_headers::wheel_has_resource_headers(&cached_wheel, &package)?
+        {
+            // Such a clang-tidy would also never be used from the cache,
+            // because the cache only accepts a clang-tidy with its resource headers.
+            return Err(PyPiDownloadError::NoResourceHeaders(format!(
+                "{clang_tool} v{ver_str}"
+            )));
+        }
         let bin_name = format!(
             "{clang_tool}-{}{}",
             ver.major,
@@ -554,14 +570,7 @@ impl PyPiDownloader {
             && !resource_headers::has_resource_headers(&extracted_bin, &ver)
         {
             log::info!("Extracting clang resource headers from the {clang_tool} wheel");
-            let package = clang_tool.as_str().replace('-', "_");
-            match resource_headers::extract_from_wheel(&cached_wheel, &package, &extracted_bin) {
-                Err(ResourceHeadersError::NotFound(_)) => log::warn!(
-                    "The {clang_tool} v{ver_str} wheel has no clang resource headers (like stddef.h). \
-                    {clang_tool} may fail to parse sources that include standard headers."
-                ),
-                result => result?,
-            }
+            resource_headers::extract_from_wheel(&cached_wheel, &package, &extracted_bin)?;
         }
         file_lock.unlock()?;
         Ok(extracted_bin)
@@ -899,7 +908,10 @@ mod test {
         use super::{BIN_PATH_IN_WHEEL, make_wheel};
         use crate::{
             Cacher, ClangTool, PyPiDownloader,
-            downloader::{pypi::LinuxLibC, resource_headers},
+            downloader::{
+                pypi::{LinuxLibC, PyPiDownloadError},
+                resource_headers,
+            },
             test_utils_unix::{enable_logs, fake_exe, isolate_path, set_cache_dir},
         };
 
@@ -1028,15 +1040,16 @@ mod test {
             );
             let bin_dir = tmp.path().join("bin");
             let req = VersionReq::parse("17").unwrap();
-            // only a warning is logged about the missing headers
-            let bin = PyPiDownloader::download_tool(&ClangTool::ClangTidy, &req, Some(&bin_dir))
+            // the caller falls back to the static binaries, which have the headers
+            let err = PyPiDownloader::download_tool(&ClangTool::ClangTidy, &req, Some(&bin_dir))
                 .await
-                .unwrap();
-            assert_eq!(fs::read(&bin).unwrap(), b"bin");
-            assert!(!resource_headers::has_resource_headers(
-                &bin,
-                &semver::Version::new(17, 0, 0)
-            ));
+                .unwrap_err();
+            assert!(
+                matches!(&err, PyPiDownloadError::NoResourceHeaders(name) if name == "clang-tidy v17.0.6"),
+                "{err:?}"
+            );
+            // nothing is extracted
+            assert!(!bin_dir.exists());
         }
     }
 }
