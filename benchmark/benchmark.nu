@@ -132,7 +132,21 @@ export def run-hyperfine [
     } else {
         $hyperfine_args = $hyperfine_args | append 4
     }
-    let common_args = "-l 0 -a 0 -i=|!src/libgit2 -p build -e c"
+    # The default checks, without the clang-analyzer checks that clang-tidy 21 and older
+    # still enable. Those checks take most of the run time and measure clang-tidy, not
+    # cpp-linter. Without them, a run is several times faster, and clang-tidy reports
+    # far more diagnostics for cpp-linter to parse.
+    let tidy_checks = [
+        "-clang-analyzer-*"
+        "boost-*"
+        "bugprone-*"
+        "performance-*"
+        "readability-*"
+        "portability-*"
+        "modernize-*"
+        "cppcoreguidelines-*"
+    ] | str join ","
+    let common_args = $"-l 0 -a 0 -i=|!src/libgit2 -p build -e c -c=($tidy_checks)"
     if ($old_path | is-not-empty) {
         $hyperfine_args = $hyperfine_args | append [--command-name python-pure $"($old_path) ($common_args) -j 0"]
     }
