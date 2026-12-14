@@ -58,7 +58,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        llvm: ["18.1.8", "20.1.0", "22.1.8", "23.1.6"]
+        # PRs check only the newest LLVM (~10 min instead of ~33 min).
+        # The weekly and manual runs check all of them.
+        llvm: ${{ github.event_name == 'pull_request' && fromJSON('["23.1.6"]') || fromJSON('["18.1.8", "20.1.0", "22.1.8", "23.1.6"]') }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
