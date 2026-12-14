@@ -1,0 +1,79 @@
+# Real projects that the tidy-fix parity check runs on.
+# Each project is pinned to a commit so that a change in the results
+# comes from cpp-linter or clang-tidy, not from the project.
+#
+# `configure` is a CMake command line (run in the project's folder)
+# that writes build/compile_commands.json.
+# `sources` lists globs for projects without CMake; those get a
+# compile_commands.json made from `command` (`{file}` is replaced).
+
+[cJSON]
+url = "https://github.com/DaveGamble/cJSON"
+commit = "6d9f2443ab071f86e5d9b43025a40929ec41c46c"
+configure = "cmake -S . -B build -DENABLE_CJSON_TEST=ON -DENABLE_CJSON_UTILS=ON"
+
+[zlib]
+url = "https://github.com/madler/zlib"
+commit = "3a4e51569cbdf19726935cd308e69d395d051935"
+configure = "cmake -S . -B build"
+
+[lua]
+url = "https://github.com/lua/lua"
+commit = "bd1578bdc53afd234e4ad8dd59bc0e99ea3ddc1f"
+sources = ["*.c"]
+command = "cc -std=gnu99 -O2 -DLUA_COMPAT_5_3 -DLUA_USE_LINUX -c {file}"
+
+[tinyxml2]
+url = "https://github.com/leethomason/tinyxml2"
+commit = "8224e427b655b83dae5e2298f1e6919523a78737"
+configure = "cmake -S . -B build -Dtinyxml2_BUILD_TESTING=ON"
+
+[pugixml]
+url = "https://github.com/zeux/pugixml"
+commit = "b6fecd916b5907edcb830b4f392f230e16d07fe1"
+configure = "cmake -S . -B build -DPUGIXML_BUILD_TESTS=ON"
+
+[jsoncpp]
+url = "https://github.com/open-source-parsers/jsoncpp"
+commit = "93acc7b155048f1a66c43235cc205519f1e7a6ea"
+configure = "cmake -S . -B build -DJSONCPP_WITH_TESTS=ON"
+
+[fmt]
+url = "https://github.com/fmtlib/fmt"
+commit = "146888b730afcff6b6f8411e8e0e0d65917b7a81"
+configure = "cmake -S . -B build -DFMT_TEST=OFF"
+
+[yaml-cpp]
+url = "https://github.com/jbeder/yaml-cpp"
+commit = "eccc4b1075e26f92df7d43cb585988867e65fbb5"
+configure = "cmake -S . -B build -DYAML_CPP_BUILD_TESTS=OFF"
+
+[ninja]
+url = "https://github.com/ninja-build/ninja"
+commit = "936d322f8da93e9fa3a9988f89c124044bac5521"
+configure = "cmake -S . -B build -DBUILD_TESTING=OFF"
+
+[leveldb]
+url = "https://github.com/google/leveldb"
+commit = "29465588d3dfdc80fba5e198037582b8fdb5dd60"
+configure = "cmake -S . -B build -DLEVELDB_BUILD_TESTS=OFF -DLEVELDB_BUILD_BENCHMARKS=OFF"
+
+[libuv]
+url = "https://github.com/libuv/libuv"
+commit = "156e63c9988fff73b0ee54c1df2266ab231aec91"
+configure = "cmake -S . -B build -DLIBUV_BUILD_TESTS=OFF"
+
+[spdlog]
+url = "https://github.com/gabime/spdlog"
+commit = "436c6027af54e08b7cb5f6ae0ff8d51eaacf54b9"
+configure = "cmake -S . -B build -DSPDLOG_BUILD_EXAMPLE=ON"
+
+[TheAlgorithms-C]
+url = "https://github.com/TheAlgorithms/C"
+commit = "e5dad3fa8def3726ec850ca66a7f51521f8ad393"
+configure = "cmake -S . -B build"
+
+[TheAlgorithms-C-Plus-Plus]
+url = "https://github.com/TheAlgorithms/C-Plus-Plus"
+commit = "27ed43483e7eb816d0d054f7319ed4bf9cc99c62"
+configure = "cmake -S . -B build"
