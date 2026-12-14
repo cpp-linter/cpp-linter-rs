@@ -8,7 +8,7 @@ cpp-linter, then compiles both results. The run fails when cpp-linter breaks cod
 that `clang-tidy -fix` does not. Other differences are listed in the report.
 
 The [workflow](../.github/workflows/tidy-fix-parity.yml) runs it weekly with several
-LLVM versions. To run it locally:
+LLVM versions. To run it locally (Python 3.11+):
 
 ```sh
 cargo build --bin cpp-linter --features bin --release

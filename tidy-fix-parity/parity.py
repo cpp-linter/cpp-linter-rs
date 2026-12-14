@@ -8,6 +8,9 @@ For every translation unit (TU) of the projects in projects.toml:
 
 The run fails if cpp-linter breaks the build of a TU where `clang-tidy -fix`
 does not. Other differences are only reported.
+
+Only the TU is compared: cpp-linter analyzes only the TU here and never changes
+a file it did not analyze, so header edits of `clang-tidy -fix` are left out.
 """
 
 from __future__ import annotations
@@ -73,7 +76,8 @@ def must(cmd: list[str] | str, cwd: Path) -> None:
 
 def setup(name: str, cfg: dict, root: Path) -> None:
     """Check out the pinned commit and write build/compile_commands.json."""
-    if (root / "build" / "compile_commands.json").exists():
+    stamp = json.dumps(cfg, sort_keys=True)
+    if setup_stamp(root) == stamp:
         return
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
@@ -119,12 +123,24 @@ def setup(name: str, cfg: dict, root: Path) -> None:
         ],
         root,
     )
+    # Written last, so that an unfinished setup (or a changed pin) is set up again.
+    (root / ".git" / "parity-setup").write_text(stamp)
+
+
+def setup_stamp(root: Path) -> str | None:
+    """The project config that `root` was set up with, if its setup finished."""
+    try:
+        return (root / ".git" / "parity-setup").read_text()
+    except OSError:
+        return None
 
 
 def copy_tree(src: Path, dst: Path) -> None:
     """A copy of a configured project, with the compile database moved along."""
     if dst.exists():
-        return
+        if setup_stamp(dst) == setup_stamp(src):
+            return
+        shutil.rmtree(dst)
     shutil.copytree(src, dst, symlinks=True)
     db = dst / "build" / "compile_commands.json"
     db.write_text(db.read_text().replace(str(src), str(dst)))
@@ -239,7 +255,7 @@ def check_tu(tu: Tu, root: Path, args: argparse.Namespace) -> dict:
     )
     res["cpp_linter_s"] = round(time.monotonic() - start, 1)
     patched_root = root / CACHE / "patched"
-    if run.returncode not in (0, 1) or not patched_root.is_dir() and fixed != orig:
+    if run.returncode != 0 or (not patched_root.is_dir() and fixed != orig):
         res["outcome"] = "cpp-linter failed"
         res["error"] = (run.stdout + run.stderr)[-1500:]
         return res
@@ -361,6 +377,9 @@ def main() -> int:
     ap.add_argument("--results", type=Path, default=Path("parity-results.jsonl"))
     ap.add_argument("--summary", type=Path, help="write the Markdown report here too")
     args = ap.parse_args()
+    # So that exit code 1 from cpp-linter only means it stopped on an error.
+    for var in ("CPP_LINTER_STRICT_EXIT", "PRE_COMMIT"):
+        os.environ.pop(var, None)
     args.cpp_linter = args.cpp_linter.resolve()
     args.clang_tidy_dir = args.clang_tidy_dir.resolve()
     work = args.work.resolve()
