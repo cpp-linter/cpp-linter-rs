@@ -104,6 +104,7 @@ words:
   - positionals
   - posix
   - preprocess
+  - profraw
   - pwsh
   - pybind
   - pyfunction
@@ -137,7 +138,6 @@ words:
   - startswith
   - stddef
   - superfences
-  - Swatinem
   - tada
   - taiki
   - tasklist

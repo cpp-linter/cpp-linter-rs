@@ -47,9 +47,12 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
+        id: rust
+        shell: bash
         run: |-
           rustup update --no-self-update
           rustup component add llvm-tools-preview
+          echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
 
       # https://docs.rs/openssl/latest/openssl/#automatic
       # - name: Install OpenSSL (Linux)
@@ -91,11 +94,18 @@ jobs:
 
       # Caches the crates and the coverage build of the dependencies.
       # Saved only on main; PRs restore main's cache.
-      - name: Cache cargo builds
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Restore cargo builds
+        uses: actions/cache/restore@v6.1.0
         with:
-          workspaces: ". -> target/llvm-cov-target"
-          save-if: true # TEMP: measure warm runs on the PR
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/llvm-cov-target
+            !target/llvm-cov-target/*.profraw
+            !target/llvm-cov-target/debug/incremental
+          key: tests-cargo-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: tests-cargo-${{ runner.os }}-${{ steps.rust.outputs.version }}-
       - name: Fetch .cargo locked resources
         run: cargo fetch
 
@@ -151,6 +161,20 @@ jobs:
             }
             print "::endgroup::"
           }
+
+      # Without the coverage data (*.profraw) of this run.
+      - name: Save cargo builds
+        if: true # TEMP: measure warm runs on the PR
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/llvm-cov-target
+            !target/llvm-cov-target/*.profraw
+            !target/llvm-cov-target/debug/incremental
+          key: tests-cargo-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Save downloaded clang tools
         if: true # TEMP: measure warm runs on the PR
