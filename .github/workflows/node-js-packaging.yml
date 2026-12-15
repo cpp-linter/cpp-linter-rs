@@ -35,7 +35,9 @@ jobs:
       fail-fast: false
       matrix:
         settings:
-          - host: macos-latest
+          # GitHub's macOS arm64 runners are often out of capacity (jobs queued,
+          # then cancelled), so both macOS targets build on Intel; aarch64 is cross-compiled.
+          - host: macos-15-intel
             target: x86_64-apple-darwin
             build: yarn build --target x86_64-apple-darwin
           - host: windows-latest
@@ -50,7 +52,7 @@ jobs:
           - host: ubuntu-latest
             target: x86_64-unknown-linux-musl
             build: yarn build --target x86_64-unknown-linux-musl -x
-          - host: macos-latest
+          - host: macos-15-intel
             target: aarch64-apple-darwin
             build: yarn build --target aarch64-apple-darwin
           - host: ubuntu-latest
@@ -200,7 +202,8 @@ jobs:
           - host: macos-latest
             target: aarch64-apple-darwin
             architecture: arm64
-          - host: macos-latest
+          # Native on Intel; only the aarch64 tests still need an arm64 runner.
+          - host: macos-15-intel
             target: x86_64-apple-darwin
             architecture: x64
         node:

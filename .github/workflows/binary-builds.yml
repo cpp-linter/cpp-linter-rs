@@ -69,11 +69,13 @@ jobs:
           - target: s390x-unknown-linux-gnu
             os: ubuntu-latest
             cross: true
+          # GitHub's macOS arm64 runners are often out of capacity (jobs queued,
+          # then cancelled), so both macOS targets build on Intel; aarch64 is cross-compiled.
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
             cross: false
           - target: x86_64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
             cross: false
           - target: x86_64-pc-windows-msvc
             os: windows-latest

@@ -82,7 +82,9 @@ jobs:
             py-arch: x86
           - runner: macos-15-intel
             target: x86_64
-          - runner: macos-15
+          # GitHub's macOS arm64 runners are often out of capacity (jobs queued,
+          # then cancelled), so the aarch64 wheels are cross-compiled on Intel.
+          - runner: macos-15-intel
             target: aarch64
           - runner: ubuntu-latest
             target: x86_64
