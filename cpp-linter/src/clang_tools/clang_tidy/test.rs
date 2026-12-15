@@ -59,6 +59,31 @@ fn clang_diagnostic_warning_link() {
 }
 
 #[test]
+fn clang_diagnostic_link_anchor() {
+    for (diagnostic, anchor) in [
+        ("clang-diagnostic-c++11-narrowing", "wc-11-narrowing"),
+        ("clang-diagnostic-#pragma-messages", "w-pragma-messages"),
+        ("clang-diagnostic-#warnings", "w-warnings"),
+    ] {
+        let note = TidyNotification {
+            filename: String::from("some_src.cpp"),
+            line: 1,
+            cols: 1,
+            rationale: String::from("some rationale"),
+            severity: String::from("warning"),
+            diagnostic: String::from(diagnostic),
+            suggestion: vec![],
+            fixed_lines: vec![],
+            skipped_fixes: vec![],
+        };
+        assert_eq!(
+            note.diagnostic_url(),
+            Some(format!("{CLANG_DIAGNOSTICS_URL}#{anchor}"))
+        );
+    }
+}
+
+#[test]
 fn clang_analyzer_link() {
     let note = TidyNotification {
         filename: String::from("some_src.cpp"),
@@ -117,6 +142,43 @@ fn regex_capture() {
         )
         .as_str()
     )
+}
+
+#[test]
+fn regex_capture_diagnostic_names() {
+    let pat = Regex::new(NOTE_HEADER).unwrap();
+    for (line, name) in [
+        (
+            "src/a.cpp:2:30: error: type 'double' cannot be narrowed to 'int' \
+            in initializer list [clang-diagnostic-c++11-narrowing]",
+            "clang-diagnostic-c++11-narrowing",
+        ),
+        (
+            "src/a.cpp:4:9: warning: hi [clang-diagnostic-#pragma-messages]",
+            "clang-diagnostic-#pragma-messages",
+        ),
+        (
+            "src/a.cpp:5:2: warning: todo [clang-diagnostic-#warnings,-warnings-as-errors]",
+            "clang-diagnostic-#warnings",
+        ),
+        (
+            "src/a.cpp:126:25: warning: 15 is a magic number; consider replacing it \
+            with a named constant \
+            [cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers]",
+            "cppcoreguidelines-avoid-magic-numbers",
+        ),
+        (
+            "src/a.cpp:7:1: warning: use auto [modernize-use-auto]",
+            "modernize-use-auto",
+        ),
+    ] {
+        assert_eq!(&pat.captures(line).unwrap()[6], name, "{line}");
+    }
+    // Brackets in the message that do not hold a diagnostic name are not taken as one.
+    let cap = pat
+        .captures("src/a.cpp:1:1: note: in instantiation [with auto = typename T::type]")
+        .unwrap();
+    assert_eq!(&cap[6], "with");
 }
 
 #[test]

@@ -129,7 +129,19 @@ impl TidyNotification {
             return if flag == "error" || flag.is_empty() {
                 None
             } else {
-                Some(format!("{CLANG_DIAGNOSTICS_URL}#w{flag}"))
+                // The reference's anchors are the lower-case flag (`-W<flag>`) with each run
+                // of other characters than letters and digits replaced by a `-`
+                // (eg `#wc-11-narrowing` for `-Wc++11-narrowing`).
+                let mut anchor = String::with_capacity(flag.len() + 1);
+                anchor.push('w');
+                for c in flag.chars() {
+                    if c.is_ascii_alphanumeric() {
+                        anchor.push(c.to_ascii_lowercase());
+                    } else if !anchor.ends_with('-') {
+                        anchor.push('-');
+                    }
+                }
+                Some(format!("{CLANG_DIAGNOSTICS_URL}#{anchor}"))
             };
         }
         let (category, name) = if self.diagnostic.starts_with("clang-analyzer-") {
@@ -231,7 +243,12 @@ impl TidyAdvice {
 }
 
 /// A regex pattern to capture the clang-tidy note header.
-const NOTE_HEADER: &str = r"^(.+):(\d+):(\d+):\s(\w+):(.*)\[([a-zA-Z\d\-\.]+),?[^\]]*\]$";
+///
+/// The last group is the first name in the closing brackets. Names of clang's own
+/// diagnostics can hold other characters than letters, digits, `-` and `.`
+/// (eg `clang-diagnostic-c++11-narrowing` or `clang-diagnostic-#warnings`).
+/// Other names that follow (aliases of the check or `-warnings-as-errors`) are left out.
+const NOTE_HEADER: &str = r"^(.+):(\d+):(\d+):\s(\w+):(.*)\[([^\]\s,]+),?[^\]]*\]$";
 
 /// A regex pattern to match ANSI color codes.
 ///
