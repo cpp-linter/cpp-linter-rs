@@ -104,6 +104,7 @@ words:
   - positionals
   - posix
   - preprocess
+  - profraw
   - pwsh
   - pybind
   - pyfunction

@@ -47,9 +47,12 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
+        id: rust
+        shell: bash
         run: |-
           rustup update --no-self-update
           rustup component add llvm-tools-preview
+          echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
 
       # https://docs.rs/openssl/latest/openssl/#automatic
       # - name: Install OpenSSL (Linux)
@@ -89,11 +92,20 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install ninja
 
-      - name: Cache .cargo locked resources
-        uses: actions/cache@v6.1.0
+      # Caches the crates and the coverage build of the dependencies.
+      # Saved only on main; PRs restore main's cache.
+      - name: Restore cargo builds
+        uses: actions/cache/restore@v6.1.0
         with:
-          path: ~/.cargo
-          key: ${{ runner.os }}-tests-cargo-${{ hashFiles('Cargo.lock') }}
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/llvm-cov-target
+            !target/llvm-cov-target/*.profraw
+            !target/llvm-cov-target/debug/incremental
+          key: tests-cargo-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: tests-cargo-${{ runner.os }}-${{ steps.rust.outputs.version }}-
       - name: Fetch .cargo locked resources
         run: cargo fetch
 
@@ -109,8 +121,28 @@ jobs:
           name: ${{ needs.seed-build-script.outputs.artifact-name }}
           path: clang-tools-manager
 
+      # The clang tools (v12 to latest) that the tests download.
+      # Saved only on main; PRs restore main's cache.
+      - name: Restore downloaded clang tools
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/cpp-linter-cache
+            !${{ runner.temp }}/cpp-linter-cache/pypi/*.whl
+          key: clang-tools-${{ runner.os }}-${{ hashFiles('clang-tools-manager/static-binaries-index.json') }}
+          restore-keys: clang-tools-${{ runner.os }}-
+
+      # Tests that look up the clang tools only in PATH (like `use_extra_args`)
+      # then find the downloaded version (named like `clang-tidy-13`),
+      # not the one installed on the runner.
+      - name: Add downloaded clang tools to PATH
+        shell: bash
+        run: echo "${{ runner.temp }}/cpp-linter-cache/bin" >> "$GITHUB_PATH"
+
       - name: Run test suite
         shell: nu {0}
+        env:
+          CPP_LINTER_CACHE: ${{ runner.temp }}/cpp-linter-cache
         run: |-
           let version_info = open "clang-tools-manager/static-binaries-index.json"
           mut max_ver = 0
@@ -128,7 +160,10 @@ jobs:
           for $ver in ($min_ver..$max_ver) {
             print $"::group::Testing with clang v($ver)"
             with-env { CLANG_VERSION: $"($ver)" } {
-              nur test --profile warmup
+              # Download the tools into the cached CPP_LINTER_CACHE folder.
+              # In CI, they would be installed with apt (from apt.llvm.org) or choco,
+              # which is never cached and sometimes takes minutes per version.
+              with-env { CI: "false" } { nur test --profile warmup }
               let test_profile = (
                 if ($ver == $min_ver) { "all" } else { "ci" }
               )
@@ -136,6 +171,29 @@ jobs:
             }
             print "::endgroup::"
           }
+
+      # Without the coverage data (*.profraw) of this run.
+      - name: Save cargo builds
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/llvm-cov-target
+            !target/llvm-cov-target/*.profraw
+            !target/llvm-cov-target/debug/incremental
+          key: tests-cargo-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Save downloaded clang tools
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/cpp-linter-cache
+            !${{ runner.temp }}/cpp-linter-cache/pypi/*.whl
+          key: clang-tools-${{ runner.os }}-${{ hashFiles('clang-tools-manager/static-binaries-index.json') }}
 
       - name: Generate Coverage HTML report
         run: nur test html
