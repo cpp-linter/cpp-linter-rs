@@ -49,7 +49,7 @@ Use [nur] to run tests:
 nur test
 ```
 
-Different test profiles are still defined in .config/nextest.toml.
+Different test profiles are defined in .config/nextest.toml.
 The above command uses the "default" profile, but to mimic the CI, use:
 
 ```sh
@@ -132,11 +132,6 @@ cargo set-version -p cpp-linter -p cpp-linter-py -p cpp-linter-js 2.0.0
 ```
 
 After it is merged, run the workflow; the release PR keeps that version.
-
-For 2.0.0, edit the cpp-linter changelog in the release PR before merging it:
-crates.io still has the old `2.0.0-rc1` to `2.0.0-rc15` versions, which sort
-after `2.0.0-rc.28` in semver, so release-plz takes `2.0.0-rc9` as the previous
-version and lists commits that earlier release candidates already shipped.
 
 [nur]: https://nur-taskrunner.github.io/docs/
 [release-plz]: https://release-plz.dev/
