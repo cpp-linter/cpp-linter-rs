@@ -8,72 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.0] - 2026-12-16
 
-### <!-- 1 --> 🚀 Added
-
-- Upgrade to rust edition 2024 by @2bndy5 in [#228](https://github.com/cpp-linter/cpp-linter-rs/pull/228)
-- Set clang version min and max at compile time by @2bndy5 in [#333](https://github.com/cpp-linter/cpp-linter-rs/pull/333)
-
-### <!-- 4 --> 🛠️ Fixed
-
-- Print errors without a traceback from the pip and npm `cpp-linter` commands by @shenxianpeng in [#587](https://github.com/cpp-linter/cpp-linter-rs/pull/587)
-
-### <!-- 6 --> 📦 Dependency updates
-
-- Migrate to napi-rs v3 by @2bndy5 in [#164](https://github.com/cpp-linter/cpp-linter-rs/pull/164)
-- Bump the npm group across 1 directory with 2 updates by @dependabot[bot] in [#166](https://github.com/cpp-linter/cpp-linter-rs/pull/166)
-- Bump the cargo group across 1 directory with 2 updates by @dependabot[bot] in [#165](https://github.com/cpp-linter/cpp-linter-rs/pull/165)
-- Update cargo dependencies by @2bndy5 in [`9663a04`](https://github.com/cpp-linter/cpp-linter-rs/commit/9663a04ffcc83c70d890c052ba7a4176ed3e69f1)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#179](https://github.com/cpp-linter/cpp-linter-rs/pull/179)
-- Bump the cargo group with 5 updates by @dependabot[bot] in [#180](https://github.com/cpp-linter/cpp-linter-rs/pull/180)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#186](https://github.com/cpp-linter/cpp-linter-rs/pull/186)
-- Bump the npm group across 1 directory with 2 updates by @dependabot[bot] in [#191](https://github.com/cpp-linter/cpp-linter-rs/pull/191)
-- Bump the cargo group across 1 directory with 11 updates by @dependabot[bot] in [#202](https://github.com/cpp-linter/cpp-linter-rs/pull/202)
-- Bump the cargo group across 1 directory with 6 updates by @dependabot[bot] in [#209](https://github.com/cpp-linter/cpp-linter-rs/pull/209)
-- Bump oxlint from 1.24.0 to 1.28.0 in the npm group by @dependabot[bot] in [#215](https://github.com/cpp-linter/cpp-linter-rs/pull/215)
-- Bump the npm group across 1 directory with 2 updates by @dependabot[bot] in [#222](https://github.com/cpp-linter/cpp-linter-rs/pull/222)
-- Bump the cargo group across 1 directory with 8 updates by @dependabot[bot] in [#223](https://github.com/cpp-linter/cpp-linter-rs/pull/223)
-- Bump the cargo group with 8 updates by @dependabot[bot] in [#240](https://github.com/cpp-linter/cpp-linter-rs/pull/240)
-- Bump the cargo group across 1 directory with 12 updates by @dependabot[bot] in [#265](https://github.com/cpp-linter/cpp-linter-rs/pull/265)
-- Bump the npm group across 1 directory with 2 updates by @dependabot[bot] in [#241](https://github.com/cpp-linter/cpp-linter-rs/pull/241)
-- Bump the npm group across 1 directory with 2 updates by @dependabot[bot] in [#275](https://github.com/cpp-linter/cpp-linter-rs/pull/275)
-- Bump the cargo group across 1 directory with 7 updates by @dependabot[bot] in [#276](https://github.com/cpp-linter/cpp-linter-rs/pull/276)
-- Bump the cargo group across 1 directory with 8 updates by @dependabot[bot] in [#301](https://github.com/cpp-linter/cpp-linter-rs/pull/301)
-- Bump the npm group across 1 directory with 3 updates by @dependabot[bot] in [#315](https://github.com/cpp-linter/cpp-linter-rs/pull/315)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#338](https://github.com/cpp-linter/cpp-linter-rs/pull/338)
-- Bump the npm group across 1 directory with 2 updates by @dependabot[bot] in [#382](https://github.com/cpp-linter/cpp-linter-rs/pull/382)
-- Bump oxlint from 1.69.0 to 1.72.0 in the npm group across 1 directory by @dependabot[bot] in [#391](https://github.com/cpp-linter/cpp-linter-rs/pull/391)
-- Bump the npm group across 1 directory with 2 updates by @dependabot[bot] in [#403](https://github.com/cpp-linter/cpp-linter-rs/pull/403)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#417](https://github.com/cpp-linter/cpp-linter-rs/pull/417)
-- Bump the npm group across 1 directory with 2 updates by @dependabot[bot] in [#426](https://github.com/cpp-linter/cpp-linter-rs/pull/426)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#448](https://github.com/cpp-linter/cpp-linter-rs/pull/448)
-- Bump the npm group across 1 directory with 2 updates by @dependabot[bot] in [#454](https://github.com/cpp-linter/cpp-linter-rs/pull/454)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#483](https://github.com/cpp-linter/cpp-linter-rs/pull/483)
-- Bump the cargo group with 5 updates by @dependabot[bot] in [#504](https://github.com/cpp-linter/cpp-linter-rs/pull/504)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#505](https://github.com/cpp-linter/cpp-linter-rs/pull/505)
-- Bump transitive dependencies by @2bndy5 in [`4cb2e2c`](https://github.com/cpp-linter/cpp-linter-rs/commit/4cb2e2c859fe460f0d5a241f5db7f681d5957d7b)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#522](https://github.com/cpp-linter/cpp-linter-rs/pull/522)
-- Bump oxlint from 1.88.0 to 1.89.0 in the npm group by @dependabot[bot] in [#527](https://github.com/cpp-linter/cpp-linter-rs/pull/527)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#544](https://github.com/cpp-linter/cpp-linter-rs/pull/544)
-- Bump the npm group with 2 updates by @dependabot[bot] in [#554](https://github.com/cpp-linter/cpp-linter-rs/pull/554)
-- Bump the npm group with 3 updates by @dependabot[bot] in [#577](https://github.com/cpp-linter/cpp-linter-rs/pull/577)
-- Bump oxlint from 1.92.0 to 1.93.0 in the npm group by @dependabot[bot] in [#603](https://github.com/cpp-linter/cpp-linter-rs/pull/603)
-- Bump oxlint from 1.93.0 to 1.94.0 in the npm group by @dependabot[bot] in [#622](https://github.com/cpp-linter/cpp-linter-rs/pull/622)
+The first stable release of cpp-linter v2, the Rust rewrite of cpp-linter. Coming from cpp-linter v1? Read the [migration guide](https://cpp-linter.github.io/cpp-linter-rs/migration/). Below are the changes since 2.0.0-rc.31.
 
 ### <!-- 8 --> 📝 Documentation
 
-- Minor update node binding README by @2bndy5 in [`fc2244f`](https://github.com/cpp-linter/cpp-linter-rs/commit/fc2244f81903c719a5268f18e595f422d1a958e1)
-- Render licenses of deps in tables by @2bndy5 in [#91](https://github.com/cpp-linter/cpp-linter-rs/pull/91)
-- Rework the READMEs to the org layout and fix the install commands by @shenxianpeng in [#464](https://github.com/cpp-linter/cpp-linter-rs/pull/464)
 - Drop the release candidate notes for 2.0.0 by @shenxianpeng in [#655](https://github.com/cpp-linter/cpp-linter-rs/pull/655)
 
-### <!-- 9 --> 🗨️ Changed
+[2.0.0]: https://github.com/cpp-linter/cpp-linter-rs/compare/cpp-linter-js/v2.0.0-rc.31...cpp-linter-js/v2.0.0
 
-- Better Benchmark by @2bndy5 in [#92](https://github.com/cpp-linter/cpp-linter-rs/pull/92)
-- Switch to uv and nox by @2bndy5 in [#145](https://github.com/cpp-linter/cpp-linter-rs/pull/145)
-- Install clang tools on demand by @2bndy5 in [#279](https://github.com/cpp-linter/cpp-linter-rs/pull/279)
-- Prepare to release individual packages by @2bndy5 in [#302](https://github.com/cpp-linter/cpp-linter-rs/pull/302)
-- Migrate to git-bot-feedback lib by @2bndy5 in [#304](https://github.com/cpp-linter/cpp-linter-rs/pull/304)
-- Realign release candidate numbers by @2bndy5 in [`22dd0bb`](https://github.com/cpp-linter/cpp-linter-rs/commit/22dd0bb6bf0493d88ee20fed5acc8ffbf1d32f62)
+Full commit diff: [`cpp-linter-js/v2.0.0-rc.31...cpp-linter-js/v2.0.0`][2.0.0]
 
 ## [2.0.0-rc.30] - 2026-12-08
 
