@@ -35,4 +35,4 @@ nur pre-commit --all     # pre-commit hooks
 
 ## Releases
 
-Do not bump versions or edit `CHANGELOG.md` by hand: release-plz does it from conventional commit titles (see `CONTRIBUTING.md`).
+release-plz sets the versions and writes `CHANGELOG.md` from conventional commit titles, so do not edit them by hand. To choose a version yourself, follow `CONTRIBUTING.md`.
