@@ -15,7 +15,7 @@ The node.js binding for the [cpp-linter-rs][this] rust project
 Install with `npm`:
 
 ```text
-npm -g install @cpp-linter/cpp-linter@next
+npm -g install @cpp-linter/cpp-linter
 ```
 
 ## Usage

@@ -13,15 +13,12 @@ The python binding for the [cpp-linter-rs][this] rust project
 
 ## Quick start
 
-Pre-releases are uploaded to [test-pypi](https://test.pypi.org/project/cpp-linter/):
-
 ```text
-pip install --pre -i https://test.pypi.org/simple/ cpp-linter
+pip install cpp-linter
 ```
 
-Until 2.0 is released, `pip install cpp-linter` installs the
-[pure python cpp-linter (v1.x)](https://github.com/cpp-linter/cpp-linter)
-package from PyPI.
+`pip install "cpp-linter<2"` keeps the
+[Python cpp-linter (v1.x)](https://github.com/cpp-linter/cpp-linter), which gets bug fixes only.
 
 ## Usage
 

@@ -22,7 +22,7 @@
 <!-- start -->
 # cpp-linter-rs
 
-[![v2 release candidate](https://img.shields.io/badge/v2-release%20candidate-975a16?labelColor=454a63)](https://github.com/cpp-linter/cpp-linter-rs/releases)
+[![release](https://img.shields.io/pypi/v/cpp-linter?label=release&labelColor=454a63&color=007ec6)](https://github.com/cpp-linter/cpp-linter-rs/releases)
 [![ci](https://img.shields.io/github/actions/workflow/status/cpp-linter/cpp-linter-rs/run-dev-tests.yml?branch=main&label=ci&labelColor=454a63)](https://github.com/cpp-linter/cpp-linter-rs/actions/workflows/run-dev-tests.yml)
 [![coverage](https://img.shields.io/codecov/c/github/cpp-linter/cpp-linter-rs?labelColor=454a63)](https://codecov.io/gh/cpp-linter/cpp-linter-rs)
 [![part of cpp-linter](https://img.shields.io/badge/part%20of-cpp--linter-ffc20a?labelColor=454a63)](https://cpp-linter.github.io/)
@@ -37,10 +37,10 @@ feedback provided in the form of [thread comments](#thread-comment), a
 [Get started](https://cpp-linter.github.io/getting-started/#locally-or-in-other-ci) |
 [Discussions](https://github.com/orgs/cpp-linter/discussions)
 
-> [!WARNING]
-> This project (cpp-linter v2) is in release candidates.
-> Please use the [pure python cpp-linter](https://github.com/cpp-linter/cpp-linter)
-> package until 2.0 is released.
+> [!NOTE]
+> cpp-linter v2 is a rewrite in Rust of the [Python cpp-linter](https://github.com/cpp-linter/cpp-linter)
+> (v1), which gets bug fixes only. Moving from v1? See the
+> [migration guide](https://cpp-linter.github.io/cpp-linter-rs/migration/).
 
 ## Quick start
 
@@ -51,13 +51,10 @@ respective package managers).
 
 [![Crates.io Version][crates-io-badge]][crates-io-pkg]
 
-Until 2.0 is released, crates.io only has release candidates,
-so `--version` is required.
-
 Install from source code hosted at crates.io:
 
 ```text
-cargo install cpp-linter --version 2.0.0-rc.23 --features bin --locked
+cargo install cpp-linter --features bin --locked
 ```
 
 Install a pre-compiled binary from GitHub releases:
@@ -65,22 +62,19 @@ Install a pre-compiled binary from GitHub releases:
 First [install `cargo-binstall`](https://github.com/cargo-bins/cargo-binstall?tab=readme-ov-file#installation).
 
 ```text
-cargo binstall cpp-linter --version 2.0.0-rc.23
+cargo binstall cpp-linter
 ```
 
 ### Python
 
-[![testPyPI - Version][test-pypi-badge]][test-pypi-pkg]
-
-Pre-releases are uploaded to test-pypi:
+[![PyPI - Version][pypi-badge]][pypi-pkg]
 
 ```text
-pip install --pre -i https://test.pypi.org/simple/ cpp-linter
+pip install cpp-linter
 ```
 
-Until 2.0 is released, `pip install cpp-linter` installs the
-[pure python cpp-linter](https://github.com/cpp-linter/cpp-linter)
-package from PyPI.
+`pip install "cpp-linter<2"` keeps the
+[Python cpp-linter](https://github.com/cpp-linter/cpp-linter) (v1).
 
 ### Node.js
 
@@ -89,7 +83,7 @@ package from PyPI.
 Install the Node.js binding:
 
 ```text
-npm -g install @cpp-linter/cpp-linter@next
+npm -g install @cpp-linter/cpp-linter
 ```
 
 ## Usage
@@ -157,9 +151,9 @@ As for dependencies (that are redistributed by us in binary form) and their
 licenses, refer to [THIRD-PARTY LICENSES][other-licenses].
 
 [MIT]: https://github.com/cpp-linter/cpp-linter-rs/blob/main/LICENSE
-[crates-io-badge]: https://img.shields.io/crates/v/cpp-linter?labelColor=454a63&color=975a16
+[crates-io-badge]: https://img.shields.io/crates/v/cpp-linter?labelColor=454a63&color=007ec6
 [crates-io-pkg]: https://crates.io/crates/cpp-linter
-[test-pypi-badge]: https://img.shields.io/pypi/v/cpp-linter?pypiBaseUrl=https%3A%2F%2Ftest.pypi.org&label=test-pypi&labelColor=454a63&color=975a16
-[test-pypi-pkg]: https://test.pypi.org/project/cpp-linter/
-[npm-badge]: https://img.shields.io/npm/v/%40cpp-linter%2Fcpp-linter/next?labelColor=454a63&color=975a16
+[pypi-badge]: https://img.shields.io/pypi/v/cpp-linter?labelColor=454a63&color=007ec6
+[pypi-pkg]: https://pypi.org/project/cpp-linter/
+[npm-badge]: https://img.shields.io/npm/v/%40cpp-linter%2Fcpp-linter?labelColor=454a63&color=007ec6
 [npm-pkg]: https://www.npmjs.com/package/@cpp-linter/cpp-linter
