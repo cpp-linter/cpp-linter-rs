@@ -32,6 +32,7 @@ words:
   - ecure
   - ecurity
   - efactor
+  - effc
   - elete
   - elif
   - emove
@@ -149,6 +150,7 @@ words:
   - vararg
   - vcpkg
   - venv
+  - Weffc
   - Werror
   - winget
   - Xclang
