@@ -8,7 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.0] - 2026-12-16
 
-The first stable release of cpp-linter v2, the Rust rewrite of cpp-linter. Coming from cpp-linter v1? Read the [migration guide](https://cpp-linter.github.io/cpp-linter-rs/migration/). Below are the changes since 2.0.0-rc.31.
+The first stable release of cpp-linter v2, the Rust rewrite of cpp-linter. Coming from cpp-linter v1? Read the [migration guide](https://cpp-linter.github.io/cpp-linter-rs/migration/).
+
+Highlights since v1:
+
+- Analyzes files in parallel and caches clang-tidy results of unchanged files.
+- Installs the clang tools it needs, including `--version latest`.
+- One PR review holds the suggestions of both clang-tidy and clang-format.
+- `--fix` applies the fixes of both tools to your files.
+- SARIF for GitHub code scanning, and GitLab Code Quality reports.
+
+Below are the changes since 2.0.0-rc.31.
 
 ### <!-- 4 --> 🛠️ Fixed
 
