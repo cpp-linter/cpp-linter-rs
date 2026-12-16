@@ -28,18 +28,18 @@ unchanged. The sections below cover the differences.
 ## Installing v2
 
 v2 keeps the package name and the command of v1. On PyPI it is still `cpp-linter`, and it still
-installs a `cpp-linter` command. Once 2.0 is released, `pip install --upgrade cpp-linter` moves to
-v2. To stay on v1, pin the version:
+installs a `cpp-linter` command, so `pip install --upgrade cpp-linter` moves to v2. v2 needs
+Python 3.10 or later; on an older Python, pip keeps v1. To stay on v1, pin the version:
 
 ```shell
 pip install "cpp-linter<2"
 ```
 
 v2 can also be installed with cargo, as a pre-built binary, or from npm. See
-[Quick start][quick-start] for these commands and for how to install the current release candidate.
+[Quick start][quick-start] for these commands.
 
-cpp-linter-action v2 keeps using cpp-linter v1, so workflows that use the action do not change
-until they move to a new major version of the action.
+cpp-linter-action v2 keeps using cpp-linter v1, and cpp-linter-action v3 uses v2. See the action's
+[Migrating to v3](https://cpp-linter.github.io/cpp-linter-action/migration/) guide.
 
 ### Python API
 
