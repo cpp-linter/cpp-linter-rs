@@ -130,8 +130,9 @@ impl TidyNotification {
                 None
             } else {
                 // The reference's anchors are the lower-case flag (`-W<flag>`) with each run
-                // of other characters than letters and digits replaced by a `-`
-                // (eg `#wc-11-narrowing` for `-Wc++11-narrowing`).
+                // of other characters than letters and digits replaced by one `-`, and none
+                // at the end (eg `#wc-11-narrowing` for `-Wc++11-narrowing`, `#weffc`
+                // for `-Weffc++`).
                 let mut anchor = String::with_capacity(flag.len() + 1);
                 anchor.push('w');
                 for c in flag.chars() {
@@ -141,6 +142,7 @@ impl TidyNotification {
                         anchor.push('-');
                     }
                 }
+                let anchor = anchor.trim_end_matches('-');
                 Some(format!("{CLANG_DIAGNOSTICS_URL}#{anchor}"))
             };
         }

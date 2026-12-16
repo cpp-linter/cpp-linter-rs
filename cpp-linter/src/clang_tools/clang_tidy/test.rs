@@ -64,6 +64,7 @@ fn clang_diagnostic_link_anchor() {
         ("clang-diagnostic-c++11-narrowing", "wc-11-narrowing"),
         ("clang-diagnostic-#pragma-messages", "w-pragma-messages"),
         ("clang-diagnostic-#warnings", "w-warnings"),
+        ("clang-diagnostic-effc++", "weffc"),
     ] {
         let note = TidyNotification {
             filename: String::from("some_src.cpp"),
