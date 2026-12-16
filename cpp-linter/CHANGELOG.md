@@ -12,11 +12,19 @@ The first stable release of cpp-linter v2, the Rust rewrite of cpp-linter. Comin
 
 Highlights since v1:
 
-- Analyzes files in parallel and caches clang-tidy results of unchanged files.
-- Installs the clang tools it needs, including `--version latest`.
-- One PR review holds the suggestions of both clang-tidy and clang-format.
-- `--fix` applies the fixes of both tools to your files.
-- SARIF for GitHub code scanning, and GitLab Code Quality reports.
+- Faster: written in Rust, analyzes files in parallel and caches the clang-tidy results of unchanged files.
+- Installs the clang-format and clang-tidy versions you ask for, like `--version 21` or `--version latest`.
+- One PR review (`--pr-review`) holds the suggestions of both clang-tidy and clang-format.
+- `--fix` applies the fixes of both tools to your files; `--gen-patch` writes them as a patch.
+- SARIF for GitHub code scanning (`--sarif-file`), GitLab Code Quality reports (`--code-quality-file`), and `--strict` to fail on any finding.
+
+Breaking changes from v1:
+
+- `pip install --upgrade cpp-linter` now installs v2. Pin `cpp-linter<2` to stay on v1.
+- `--lines-changed-only` defaults to `true`, and the default `--tidy-checks` leaves out `clang-analyzer-*`.
+- `--tidy-review` and `--format-review` are aliases of `--pr-review`; `--jobs` is ignored.
+- Invalid values of `--lines-changed-only` or `--version` stop the run.
+- The Python package only provides `cpp_linter.main()`.
 
 Below are the changes since 2.0.0-rc.31.
 
