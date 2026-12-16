@@ -1,13 +1,17 @@
-"""Compare the fixes cpp-linter applies with `clang-tidy -fix` on real projects.
+"""Compare what cpp-linter reports and fixes with clang-tidy itself on real projects.
 
 For every translation unit (TU) of the projects in projects.toml:
 
 1. run `clang-tidy -fix --format-style=none` on it;
-2. run cpp-linter with `--gen-patch` on the same TU and take its patched files;
-3. compile both results (`-fsyntax-only`) with the project's own compile command.
+2. run cpp-linter with `--gen-patch` and `--sarif-file` on the same TU and take
+   its patched files and its diagnostics;
+3. compile both results (`-fsyntax-only`) with the project's own compile command;
+4. compare the diagnostics cpp-linter reports about the TU with the ones that
+   clang-tidy printed (file, line, column, check, severity and message).
 
 The run fails if cpp-linter breaks the build of a TU where `clang-tidy -fix`
-does not. Other differences are only reported.
+does not, or reports other diagnostics than clang-tidy. Other differences are
+only reported.
 
 Only the TU is compared: cpp-linter analyzes only the TU here and never changes
 a file it did not analyze, so header edits of `clang-tidy -fix` are left out.
@@ -22,6 +26,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import shlex
 import shutil
 import subprocess
@@ -32,6 +37,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 
 import tomllib
 
@@ -43,6 +49,13 @@ DEFAULT_CHECKS = (
     ",modernize-*,cppcoreguidelines-*,misc-*"
 )
 CACHE = ".cpp-linter-cache"
+# A diagnostic as clang-tidy prints it: `<file>:<line>:<col>: <severity>: <message> [<check>]`
+DIAG = re.compile(
+    r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<severity>warning|error): "
+    r"(?P<message>.*) \[(?P<check>[^\]\s]+)\]$"
+)
+# Projects can turn on colors in their .clang-tidy (`UseColor: true`).
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def sh(
@@ -212,6 +225,57 @@ def digest(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest()[:12]
 
 
+def tidy_diagnostics(stdout: str, path: Path, directory: str) -> Counter:
+    """The diagnostics that clang-tidy printed about the TU at `path`.
+
+    clang-tidy prints a path as the compile database has it, so a relative one
+    is relative to the entry's `directory`.
+    """
+    found: Counter = Counter()
+    for ln in ANSI.sub("", stdout).splitlines():
+        m = DIAG.match(ln)
+        if m and Path(os.path.normpath(Path(directory, m["file"]))) == path:
+            # clang-tidy lists all enabled aliases of a check
+            # (`[cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers]`);
+            # cpp-linter reports the first one.
+            check = m["check"].split(",")[0]
+            found[
+                (
+                    int(m["line"]),
+                    int(m["col"]),
+                    check,
+                    m["severity"],
+                    m["message"].strip(),
+                )
+            ] += 1
+    return found
+
+
+def sarif_diagnostics(sarif: Path, rel: str) -> Counter:
+    """The diagnostics that cpp-linter wrote to its SARIF log about the TU `rel`."""
+    found: Counter = Counter()
+    for result in json.loads(sarif.read_text())["runs"][0]["results"]:
+        loc = result["locations"][0]["physicalLocation"]
+        if unquote(loc["artifactLocation"]["uri"]) != rel:
+            continue
+        region = loc["region"]
+        found[
+            (
+                region["startLine"],
+                region.get("startColumn", 0),
+                result["ruleId"],
+                result["level"],
+                result["message"]["text"],
+            )
+        ] += 1
+    return found
+
+
+def show(diag: tuple) -> str:
+    line, col, check, severity, message = diag
+    return f"{line}:{col}: {severity}: {message} [{check}]"
+
+
 def check_tu(tu: Tu, root: Path, args: argparse.Namespace) -> dict:
     entry = tu.entry
     path = root / tu.rel
@@ -238,9 +302,12 @@ def check_tu(tu: Tu, root: Path, args: argparse.Namespace) -> dict:
         return res
     fixed = path.read_bytes()
     fixed_ok, fixed_err = compiles(entry)
+    tidy_diags = tidy_diagnostics(tidy.stdout, path, entry["directory"])
     reset(root)
 
     # cpp-linter
+    sarif = root.with_name(root.name + ".sarif")  # outside the project tree
+    sarif.unlink(missing_ok=True)
     start = time.monotonic()
     run = sh(
         [
@@ -254,6 +321,7 @@ def check_tu(tu: Tu, root: Path, args: argparse.Namespace) -> dict:
             f"--tidy-checks={args.checks}",
             f"--extensions={EXTENSIONS}",
             "--gen-patch",
+            f"--sarif-file={sarif}",
         ],
         root,
     )
@@ -263,6 +331,18 @@ def check_tu(tu: Tu, root: Path, args: argparse.Namespace) -> dict:
         res["outcome"] = "cpp-linter failed"
         res["error"] = (run.stdout + run.stderr)[-1500:]
         return res
+    if not sarif.is_file():
+        res["outcome"] = "cpp-linter failed"
+        res["error"] = "no SARIF log was written\n" + (run.stdout + run.stderr)[-1500:]
+        return res
+    ours_diags = sarif_diagnostics(sarif, tu.rel)
+    res["diagnostics"] = sum(tidy_diags.values())
+    missing = sorted((tidy_diags - ours_diags).elements())
+    extra = sorted((ours_diags - tidy_diags).elements())
+    if missing or extra:
+        res["diagnostics_differ"] = [f"- {show(d)}" for d in missing] + [
+            f"+ {show(d)}" for d in extra
+        ]
     for f in patched_root.rglob("*") if patched_root.is_dir() else []:
         if f.is_file() and not f.name.endswith(".yml"):
             shutil.copyfile(f, root / f.relative_to(patched_root))
@@ -317,6 +397,8 @@ def report(results: list[dict], tidy_version: str) -> str:
     bad = [
         r for r in results if r["outcome"] in ("cpp-linter breaks", "cpp-linter failed")
     ]
+    diag_bad = [r for r in results if r.get("diagnostics_differ")]
+    diag_total = sum(r.get("diagnostics", 0) for r in results)
     lines = [
         f"## clang-tidy -fix parity, {tidy_version}",
         "",
@@ -325,6 +407,12 @@ def report(results: list[dict], tidy_version: str) -> str:
             f"**cpp-linter breaks or fails on {len(bad)} where `clang-tidy -fix` doesn't.**"
             if bad
             else "cpp-linter never breaks a TU that `clang-tidy -fix` keeps compiling."
+        ),
+        "",
+        (
+            f"**cpp-linter reports other diagnostics than clang-tidy on {len(diag_bad)} TUs.**"
+            if diag_bad
+            else f"cpp-linter reports the same {diag_total} diagnostics as clang-tidy."
         ),
         "",
         "| project | " + " | ".join(COLUMNS) + " |",
@@ -354,6 +442,24 @@ def report(results: list[dict], tidy_version: str) -> str:
         lines.append("</details>")
 
     details("cpp-linter breaks or fails", bad)
+    if diag_bad:
+        title = (
+            "Diagnostics that differ (`-` clang-tidy only, `+` cpp-linter only)"
+            f" ({len(diag_bad)})"
+        )
+        lines.extend(["", f"<details><summary>{title}</summary>", ""])
+        for r in diag_bad:
+            lines.extend(
+                [
+                    f"#### {r['project']}/{r['file']}",
+                    "",
+                    "```diff",
+                    "\n".join(r["diagnostics_differ"][:50]),
+                    "```",
+                    "",
+                ]
+            )
+        lines.append("</details>")
     details("Differences that build", [r for r in results if r["outcome"] == "differs"])
     return "\n".join(lines) + "\n"
 
@@ -461,7 +567,9 @@ def main() -> int:
     return (
         1
         if any(
-            r["outcome"] in ("cpp-linter breaks", "cpp-linter failed") for r in results
+            r["outcome"] in ("cpp-linter breaks", "cpp-linter failed")
+            or r.get("diagnostics_differ")
+            for r in results
         )
         else 0
     )

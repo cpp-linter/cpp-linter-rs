@@ -2,7 +2,8 @@ name: clang-tidy fix parity
 
 # Applies clang-tidy's fixes with cpp-linter and with `clang-tidy -fix` on
 # real projects (tidy-fix-parity/projects.toml), and fails when cpp-linter
-# breaks code that `clang-tidy -fix` does not.
+# breaks code that `clang-tidy -fix` does not, or reports other diagnostics
+# than clang-tidy prints.
 
 on:
   schedule:
@@ -20,6 +21,7 @@ on:
     paths:
       - cpp-linter/src/clang_tools/clang_tidy/**
       - cpp-linter/src/common_fs.rs
+      - cpp-linter/src/sarif.rs
       - tidy-fix-parity/**
       - .github/workflows/tidy-fix-parity.yml
 
@@ -76,7 +78,7 @@ jobs:
           chmod +x bin/cpp-linter
           python3 -m venv "$RUNNER_TEMP/clang-tidy"
           "$RUNNER_TEMP/clang-tidy/bin/pip" install --quiet "clang-tidy==$LLVM"
-      - name: Compare with clang-tidy -fix
+      - name: Compare with clang-tidy
         env:
           MAX_TUS: ${{ inputs.max-tus || '0' }}
         run: >-
