@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- markdownlint-disable MD024 -->
 
+## [2.0.0] - 2026-12-16
+
+The first stable release of cpp-linter v2, the Rust rewrite of cpp-linter. Coming from cpp-linter v1? Read the [migration guide](https://cpp-linter.github.io/cpp-linter-rs/migration/).
+
+Highlights since v1:
+
+- Faster: written in Rust, analyzes files in parallel and caches the clang-tidy results of unchanged files.
+- Installs the clang-format and clang-tidy versions you ask for, like `--version 21` or `--version latest`.
+- One PR review (`--pr-review`) holds the suggestions of both clang-tidy and clang-format.
+- `--fix` applies the fixes of both tools to your files; `--gen-patch` writes them as a patch.
+- SARIF for GitHub code scanning (`--sarif-file`), GitLab Code Quality reports (`--code-quality-file`), and `--strict` to fail on any finding.
+
+Breaking changes from v1:
+
+- `--lines-changed-only` defaults to `true`, and the default `--tidy-checks` leaves out `clang-analyzer-*`.
+- `--tidy-review` and `--format-review` are aliases of `--pr-review`; `--jobs` is ignored.
+- Invalid values of `--lines-changed-only` or `--version` stop the run.
+
+Below are the changes since 2.0.0-rc.31.
+
+### <!-- 8 --> 📝 Documentation
+
+- Drop the release candidate notes for 2.0.0 by @shenxianpeng in [#655](https://github.com/cpp-linter/cpp-linter-rs/pull/655)
+
+[2.0.0]: https://github.com/cpp-linter/cpp-linter-rs/compare/cpp-linter-js/v2.0.0-rc.31...cpp-linter-js/v2.0.0
+
+Full commit diff: [`cpp-linter-js/v2.0.0-rc.31...cpp-linter-js/v2.0.0`][2.0.0]
+
 ## [2.0.0-rc.30] - 2026-12-08
 
 ### <!-- 6 --> 📦 Dependency updates
