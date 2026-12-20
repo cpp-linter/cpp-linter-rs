@@ -335,7 +335,6 @@ debug/
 
 # ignore vscode stuff
 .vscode/**
-!.vscode/tasks.json
 !.vscode/extensions.json
 
 # mkdocs builds
@@ -343,7 +342,6 @@ docs/site
 
 # ignore generated files
 .cpp-linter_cache/
-cpp-linter-py/docs/cli_args.rst
 lcov.info
 coverage.json
 static-binaries-index.json
