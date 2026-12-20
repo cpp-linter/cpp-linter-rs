@@ -15,9 +15,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@cpp-linter/cpp-linter@workspace:bindings/node"
   dependencies:
-    "@napi-rs/cli": "npm:3.10.12"
-    ava: "npm:^8.4.0"
-    oxlint: "npm:^1.94.0"
+    "@napi-rs/cli": "npm:3.12.0"
+    ava: "npm:^8.6.0"
+    oxlint: "npm:^1.97.0"
   bin:
     cpp-linter: cli.js
   languageName: unknown
@@ -325,9 +325,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@napi-rs/cli@npm:3.10.12":
-  version: 3.10.12
-  resolution: "@napi-rs/cli@npm:3.10.12"
+"@napi-rs/cli@npm:3.12.0":
+  version: 3.12.0
+  resolution: "@napi-rs/cli@npm:3.12.0"
   dependencies:
     "@inquirer/prompts": "npm:^8.7.5"
     "@napi-rs/cross-toolchain": "npm:^1.0.5"
@@ -355,7 +355,7 @@ __metadata:
   bin:
     napi: dist/cli.js
     napi-raw: cli.mjs
-  checksum: 10c0/e5d6f5ee0d04fb910ea4fb52b1faeac329f34df3c05252b3b4abb2a6f290ed774e09bbbe0ac7c01e71076ed6bc24969a76782594604a71eba4f0ba66aedf21fe
+  checksum: 10c0/182940d9e5590a3dcf4db9539c78c4824162aa6dff9a76446b093eb25c04e219a9641f91c1be31ece015cf4bbf3338a736f94bbe8ab1e3b9b6c9cb19ed5da8ac
   languageName: node
   linkType: hard
 
@@ -1064,135 +1064,135 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@oxlint/binding-android-arm-eabi@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-android-arm-eabi@npm:1.94.0"
+"@oxlint/binding-android-arm-eabi@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-android-arm-eabi@npm:1.97.0"
   conditions: os=android & cpu=arm
   languageName: node
   linkType: hard
 
-"@oxlint/binding-android-arm64@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-android-arm64@npm:1.94.0"
+"@oxlint/binding-android-arm64@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-android-arm64@npm:1.97.0"
   conditions: os=android & cpu=arm64
   languageName: node
   linkType: hard
 
-"@oxlint/binding-darwin-arm64@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-darwin-arm64@npm:1.94.0"
+"@oxlint/binding-darwin-arm64@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-darwin-arm64@npm:1.97.0"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@oxlint/binding-darwin-x64@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-darwin-x64@npm:1.94.0"
+"@oxlint/binding-darwin-x64@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-darwin-x64@npm:1.97.0"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@oxlint/binding-freebsd-x64@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-freebsd-x64@npm:1.94.0"
+"@oxlint/binding-freebsd-x64@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-freebsd-x64@npm:1.97.0"
   conditions: os=freebsd & cpu=x64
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-arm-gnueabihf@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-arm-gnueabihf@npm:1.94.0"
+"@oxlint/binding-linux-arm-gnueabihf@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-arm-gnueabihf@npm:1.97.0"
   conditions: os=linux & cpu=arm
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-arm-musleabihf@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-arm-musleabihf@npm:1.94.0"
+"@oxlint/binding-linux-arm-musleabihf@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-arm-musleabihf@npm:1.97.0"
   conditions: os=linux & cpu=arm
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-arm64-gnu@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-arm64-gnu@npm:1.94.0"
+"@oxlint/binding-linux-arm64-gnu@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-arm64-gnu@npm:1.97.0"
   conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-arm64-musl@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-arm64-musl@npm:1.94.0"
+"@oxlint/binding-linux-arm64-musl@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-arm64-musl@npm:1.97.0"
   conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-ppc64-gnu@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-ppc64-gnu@npm:1.94.0"
+"@oxlint/binding-linux-ppc64-gnu@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-ppc64-gnu@npm:1.97.0"
   conditions: os=linux & cpu=ppc64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-riscv64-gnu@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-riscv64-gnu@npm:1.94.0"
+"@oxlint/binding-linux-riscv64-gnu@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-riscv64-gnu@npm:1.97.0"
   conditions: os=linux & cpu=riscv64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-riscv64-musl@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-riscv64-musl@npm:1.94.0"
+"@oxlint/binding-linux-riscv64-musl@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-riscv64-musl@npm:1.97.0"
   conditions: os=linux & cpu=riscv64 & libc=musl
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-s390x-gnu@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-s390x-gnu@npm:1.94.0"
+"@oxlint/binding-linux-s390x-gnu@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-s390x-gnu@npm:1.97.0"
   conditions: os=linux & cpu=s390x & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-x64-gnu@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-x64-gnu@npm:1.94.0"
+"@oxlint/binding-linux-x64-gnu@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-x64-gnu@npm:1.97.0"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxlint/binding-linux-x64-musl@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-linux-x64-musl@npm:1.94.0"
+"@oxlint/binding-linux-x64-musl@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-linux-x64-musl@npm:1.97.0"
   conditions: os=linux & cpu=x64 & libc=musl
   languageName: node
   linkType: hard
 
-"@oxlint/binding-openharmony-arm64@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-openharmony-arm64@npm:1.94.0"
+"@oxlint/binding-openharmony-arm64@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-openharmony-arm64@npm:1.97.0"
   conditions: os=openharmony & cpu=arm64
   languageName: node
   linkType: hard
 
-"@oxlint/binding-win32-arm64-msvc@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-win32-arm64-msvc@npm:1.94.0"
+"@oxlint/binding-win32-arm64-msvc@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-win32-arm64-msvc@npm:1.97.0"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@oxlint/binding-win32-ia32-msvc@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-win32-ia32-msvc@npm:1.94.0"
+"@oxlint/binding-win32-ia32-msvc@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-win32-ia32-msvc@npm:1.97.0"
   conditions: os=win32 & cpu=ia32
   languageName: node
   linkType: hard
 
-"@oxlint/binding-win32-x64-msvc@npm:1.94.0":
-  version: 1.94.0
-  resolution: "@oxlint/binding-win32-x64-msvc@npm:1.94.0"
+"@oxlint/binding-win32-x64-msvc@npm:1.97.0":
+  version: 1.97.0
+  resolution: "@oxlint/binding-win32-x64-msvc@npm:1.97.0"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -1387,9 +1387,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ava@npm:^8.4.0":
-  version: 8.4.0
-  resolution: "ava@npm:8.4.0"
+"ava@npm:^8.6.0":
+  version: 8.6.0
+  resolution: "ava@npm:8.6.0"
   dependencies:
     "@vercel/nft": "npm:^1.11.0"
     acorn: "npm:^8.19.0"
@@ -1438,7 +1438,7 @@ __metadata:
       optional: true
   bin:
     ava: ./entrypoints/cli.js
-  checksum: 10c0/13712752a8c72d36f90ef6d78f42ced939391cc60277b112dcfbcaf8f84ef31d88ba58015da5638e1d33c83e22e1b0f4d285e648150bb2fd65f0a7614d6e9ec8
+  checksum: 10c0/1faed8b8fede0d62010240f8f26e8cca140caef410f831a4cd5c1d80552906a89ad0f6c363149c00c483b00d5d001d43c38b8f9da71ced928aeb30ea06b456b6
   languageName: node
   linkType: hard
 
@@ -2203,31 +2203,31 @@ __metadata:
   languageName: node
   linkType: hard
 
-"oxlint@npm:^1.94.0":
-  version: 1.94.0
-  resolution: "oxlint@npm:1.94.0"
+"oxlint@npm:^1.97.0":
+  version: 1.97.0
+  resolution: "oxlint@npm:1.97.0"
   dependencies:
-    "@oxlint/binding-android-arm-eabi": "npm:1.94.0"
-    "@oxlint/binding-android-arm64": "npm:1.94.0"
-    "@oxlint/binding-darwin-arm64": "npm:1.94.0"
-    "@oxlint/binding-darwin-x64": "npm:1.94.0"
-    "@oxlint/binding-freebsd-x64": "npm:1.94.0"
-    "@oxlint/binding-linux-arm-gnueabihf": "npm:1.94.0"
-    "@oxlint/binding-linux-arm-musleabihf": "npm:1.94.0"
-    "@oxlint/binding-linux-arm64-gnu": "npm:1.94.0"
-    "@oxlint/binding-linux-arm64-musl": "npm:1.94.0"
-    "@oxlint/binding-linux-ppc64-gnu": "npm:1.94.0"
-    "@oxlint/binding-linux-riscv64-gnu": "npm:1.94.0"
-    "@oxlint/binding-linux-riscv64-musl": "npm:1.94.0"
-    "@oxlint/binding-linux-s390x-gnu": "npm:1.94.0"
-    "@oxlint/binding-linux-x64-gnu": "npm:1.94.0"
-    "@oxlint/binding-linux-x64-musl": "npm:1.94.0"
-    "@oxlint/binding-openharmony-arm64": "npm:1.94.0"
-    "@oxlint/binding-win32-arm64-msvc": "npm:1.94.0"
-    "@oxlint/binding-win32-ia32-msvc": "npm:1.94.0"
-    "@oxlint/binding-win32-x64-msvc": "npm:1.94.0"
+    "@oxlint/binding-android-arm-eabi": "npm:1.97.0"
+    "@oxlint/binding-android-arm64": "npm:1.97.0"
+    "@oxlint/binding-darwin-arm64": "npm:1.97.0"
+    "@oxlint/binding-darwin-x64": "npm:1.97.0"
+    "@oxlint/binding-freebsd-x64": "npm:1.97.0"
+    "@oxlint/binding-linux-arm-gnueabihf": "npm:1.97.0"
+    "@oxlint/binding-linux-arm-musleabihf": "npm:1.97.0"
+    "@oxlint/binding-linux-arm64-gnu": "npm:1.97.0"
+    "@oxlint/binding-linux-arm64-musl": "npm:1.97.0"
+    "@oxlint/binding-linux-ppc64-gnu": "npm:1.97.0"
+    "@oxlint/binding-linux-riscv64-gnu": "npm:1.97.0"
+    "@oxlint/binding-linux-riscv64-musl": "npm:1.97.0"
+    "@oxlint/binding-linux-s390x-gnu": "npm:1.97.0"
+    "@oxlint/binding-linux-x64-gnu": "npm:1.97.0"
+    "@oxlint/binding-linux-x64-musl": "npm:1.97.0"
+    "@oxlint/binding-openharmony-arm64": "npm:1.97.0"
+    "@oxlint/binding-win32-arm64-msvc": "npm:1.97.0"
+    "@oxlint/binding-win32-ia32-msvc": "npm:1.97.0"
+    "@oxlint/binding-win32-x64-msvc": "npm:1.97.0"
   peerDependencies:
-    oxlint-tsgolint: ">=7.0.2007"
+    oxlint-tsgolint: ">=7.0.2008"
     vite-plus: "*"
   dependenciesMeta:
     "@oxlint/binding-android-arm-eabi":
@@ -2275,7 +2275,7 @@ __metadata:
       optional: true
   bin:
     oxlint: bin/oxlint
-  checksum: 10c0/73be499b923f1bb865a08b6fbb3c26a2df22ec8137f03d3689e3347f9e045b6bbbce7bfb74afe38e28736270090ba6c29fa4449f4c68898fab2c8fcf0972a073
+  checksum: 10c0/4e409fdf9e27f8ee698838a8bc74b19f8d1c189c87d8222ea5abc3e5c9c75a871e689a4c8fa604cf07cc9c9a0fc0bc49e8b9f6010d4c122c12818cdf221cf448
   languageName: node
   linkType: hard
 
