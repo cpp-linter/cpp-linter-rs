@@ -1,8 +1,8 @@
 #![cfg(feature = "bin")]
 mod common;
-use chrono::Utc;
 use common::{create_test_space, mock_server};
 use git_bot_feedback::{FileFilter, LinesChangedOnly, client::nearest_git_root};
+use jiff::Timestamp;
 use mockito::Matcher;
 use tempfile::{NamedTempFile, TempDir, tempdir};
 
@@ -79,7 +79,7 @@ async fn get_paginated_changes(lib_root: &Path, tmp_dir: &TempDir, test_params: 
             .expect("Failed to write data to test event payload file")
     }
 
-    let reset_timestamp = (Utc::now().timestamp() + 60).to_string();
+    let reset_timestamp = (Timestamp::now().as_second() + 60).to_string();
     let asset_path = format!("{}/tests/paginated_changes", lib_root.to_str().unwrap());
 
     let mut server = mock_server().await;
@@ -221,7 +221,7 @@ async fn nested_repo_root_normalizes_and_filters_changed_files() {
             "patch": "@@ -1 +1 @@\n-old\n+new"
         }
     ]);
-    let reset_timestamp = (Utc::now().timestamp() + 60).to_string();
+    let reset_timestamp = (Timestamp::now().as_second() + 60).to_string();
     let mock = server
         .mock("GET", format!("/repos/{REPO}/pulls/{PR}/files").as_str())
         .match_header("Accept", "application/vnd.github.raw+json")

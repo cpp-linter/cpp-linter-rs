@@ -1,10 +1,10 @@
 #![cfg(feature = "bin")]
-use chrono::Utc;
 use cpp_linter::{
     rest_client::{COMMENT_MARKER, USER_OUTREACH},
     run::run_main,
 };
 use git_bot_feedback::LinesChangedOnly;
+use jiff::Timestamp;
 use mockito::Matcher;
 use serde_json::json;
 use std::{
@@ -116,7 +116,7 @@ async fn setup(lib_root: &Path, tmp_dir: &TempDir, test_params: &TestParams) -> 
         env::set_var("GITHUB_EVENT_PATH", event_payload_path.path());
     }
     let clang_version = env::var("CLANG_VERSION").unwrap_or("".to_string());
-    let reset_timestamp = (Utc::now().timestamp() + 60).to_string();
+    let reset_timestamp = (Timestamp::now().as_second() + 60).to_string();
     let asset_path = format!("{}/{MOCK_ASSETS_PATH}", lib_root.to_str().unwrap());
 
     let mut server = mock_server().await;

@@ -12,7 +12,6 @@ words:
   - cdylib
   - chdir
   - choco
-  - chrono
   - clippy
   - codecov
   - codequality
