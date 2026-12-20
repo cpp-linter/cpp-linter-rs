@@ -1,4 +1,4 @@
-site_name: Cpp-Linter
+site_name: cpp-linter
 site_description: "Documentation for the cpp-linter package."
 site_url: "https://cpp-linter.github.io/cpp-linter-rs"
 repo_url: "https://github.com/cpp-linter/cpp-linter-rs"
