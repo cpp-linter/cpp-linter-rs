@@ -1,10 +1,10 @@
 #![cfg(feature = "bin")]
-use chrono::Utc;
 use cpp_linter::rest_client::USER_OUTREACH;
 use cpp_linter::run::run_main;
 use cpp_linter::sarif::SARIF_VERSION;
 use cpp_linter::{cli::ThreadComments, rest_client::COMMENT_MARKER};
 use git_bot_feedback::LinesChangedOnly;
+use jiff::Timestamp;
 use mockito::Matcher;
 use std::{env, fmt::Display, fs, io::Write, path::Path};
 use tempfile::{NamedTempFile, TempDir};
@@ -118,7 +118,7 @@ async fn setup(lib_root: &Path, tmp_dir: &TempDir, test_params: &TestParams) {
         }
     }
 
-    let reset_timestamp = (Utc::now().timestamp() + 60).to_string();
+    let reset_timestamp = (Timestamp::now().as_second() + 60).to_string();
     let asset_path = format!("{}/{MOCK_ASSETS_PATH}", lib_root.to_str().unwrap());
 
     let mut server = mock_server().await;
