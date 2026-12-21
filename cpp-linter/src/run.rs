@@ -16,7 +16,7 @@ use clang_tools_manager::{
     RequestedVersion,
     logger::{set_log_to_stderr, try_init_logger},
 };
-use clap::Parser;
+use clap::FromArgMatches;
 use log::{LevelFilter, set_max_level};
 
 // project specific modules/crates
@@ -100,7 +100,8 @@ fn apply_fixes(files: &[Arc<Mutex<FileObj>>], repo_root: &Path) -> Result<()> {
 /// alias ("path/to/cpp-linter.exe"). Thus, the parser in [`crate::cli`] will halt on an error
 /// because it is not configured to handle positional arguments.
 pub async fn run_main(args: Vec<String>) -> Result<()> {
-    let mut cli = Cli::parse_from(args);
+    let matches = crate::cli::terminal_command().get_matches_from(args);
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     cli.drop_empty_values();
 
     if matches!(cli.commands, Some(CliCommand::Version))

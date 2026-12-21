@@ -20,10 +20,10 @@ pub use structs::{ClangParams, FeedbackInput, LinesChangedOnly, ThreadComments};
 #[cfg(feature = "bin")]
 #[derive(Debug, Clone, PartialEq, Eq, ValueEnum)]
 pub enum Verbosity {
-    /// Enables the [`log::Level::Info`] log level and above.
+    /// Show info messages and above.
     #[value(alias = "20")]
     Info,
-    /// Enables the [`log::Level::Debug`] log level and above.
+    /// Also show debug messages.
     #[value(alias = "10")]
     Debug,
 }
@@ -180,7 +180,8 @@ pub struct GeneralOptions {
             default_value = "info",
             default_missing_value = "debug",
             num_args = 0..=1,
-            help_heading = "General options"
+            help_heading = "General options",
+            value_name = "LEVEL",
         )
     )]
     pub verbosity: Verbosity,
@@ -214,6 +215,8 @@ pub struct GeneralOptions {
             action = ArgAction::Set,
             value_parser = FalseyValueParser::new(),
             help_heading = "General options",
+            value_name = "BOOL",
+            verbatim_doc_comment,
         )
     )]
     pub strict: bool,
@@ -287,7 +290,8 @@ pub struct SourceOptions {
             value_delimiter = ',',
             default_value = "c,h,C,H,cpp,hpp,cc,hh,c++,h++,cxx,hxx",
             value_parser = parse_extension,
-            help_heading = "Source options"
+            help_heading = "Source options",
+            value_name = "EXTS",
         )
     )]
     pub extensions: Vec<String>,
@@ -303,7 +307,8 @@ pub struct SourceOptions {
             short,
             long,
             default_value = ".",
-            help_heading = "Source options"
+            help_heading = "Source options",
+            value_name = "DIR",
         )
     )]
     pub repo_root: PathBuf,
@@ -317,6 +322,7 @@ pub struct SourceOptions {
             long,
             default_value = "true",
             help_heading = "Source options",
+            value_name = "WHICH",
             ignore_case = true,
             verbatim_doc_comment
         )
@@ -352,6 +358,7 @@ pub struct SourceOptions {
             action = ArgAction::Set,
             value_parser = FalseyValueParser::new(),
             help_heading = "Source options",
+            value_name = "BOOL",
             verbatim_doc_comment,
         )
     )]
@@ -380,6 +387,7 @@ pub struct SourceOptions {
             value_delimiter = '|',
             default_value = ".github|target",
             help_heading = "Source options",
+            value_name = "PATHS",
             verbatim_doc_comment
         )
     )]
@@ -463,7 +471,8 @@ pub struct FormatOptions {
             short = 'M',
             long,
             value_delimiter = '|',
-            help_heading = "Clang-format options"
+            help_heading = "Clang-format options",
+            value_name = "PATHS",
         )
     )]
     pub ignore_format: Option<Vec<String>>,
@@ -486,7 +495,8 @@ pub struct TidyOptions {
             short = 'D',
             long,
             value_delimiter = '|',
-            help_heading = "Clang-tidy options"
+            help_heading = "Clang-tidy options",
+            value_name = "PATHS",
         )
     )]
     pub ignore_tidy: Option<Vec<String>>,
@@ -517,6 +527,7 @@ pub struct TidyOptions {
         default_missing_value = "",
         num_args = 0..=1,
         help_heading = "Clang-tidy options",
+        value_name = "CHECKS",
         verbatim_doc_comment
     ))]
     pub tidy_checks: String,
@@ -557,6 +568,7 @@ pub struct TidyOptions {
         long,
         action = ArgAction::Append,
         help_heading = "Clang-tidy options",
+        value_name = "ARG",
         verbatim_doc_comment
     ))]
     pub extra_arg: Vec<String>,
@@ -586,6 +598,7 @@ pub struct FeedbackOptions {
         default_missing_value = "update",
         num_args = 0..=1,
         help_heading = "Feedback options",
+        value_name = "WHEN",
         ignore_case = true,
         verbatim_doc_comment
     ))]
@@ -604,6 +617,7 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
         verbatim_doc_comment,
     ))]
     pub no_lgtm: bool,
@@ -619,6 +633,7 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
     ))]
     pub step_summary: bool,
 
@@ -667,6 +682,7 @@ pub struct FeedbackOptions {
             long,
             value_name = "PATH",
             help_heading = "Feedback options",
+            verbatim_doc_comment,
         )
     )]
     pub sarif_file: Option<PathBuf>,
@@ -699,6 +715,7 @@ pub struct FeedbackOptions {
             long,
             value_name = "PATH",
             help_heading = "Feedback options",
+            verbatim_doc_comment,
         )
     )]
     pub code_quality_file: Option<PathBuf>,
@@ -718,6 +735,8 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
+        verbatim_doc_comment,
     ))]
     pub file_annotations: bool,
 
@@ -733,6 +752,7 @@ pub struct FeedbackOptions {
         action = ArgAction::Append,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
         aliases = ["format-review", "tidy-review"],
         short_aliases = ['d', 'm'],
     ))]
@@ -749,6 +769,7 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
     ))]
     pub passive_reviews: bool,
 
@@ -765,6 +786,7 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
     ))]
     pub gen_patch: bool,
 
@@ -815,6 +837,7 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
     ))]
     pub fix: bool,
 }
@@ -905,6 +928,86 @@ pub fn ignore_patterns(values: &[String]) -> Vec<&str> {
         return vec![];
     }
     values.iter().map(String::as_str).collect()
+}
+
+/// The one-line help of each option, as `-h` and `--help` show it in a terminal.
+///
+/// The doc comments stay the full reference. They are also the source of the
+/// CLI page in the docs, so they are left as they are.
+#[cfg(feature = "bin")]
+const TERMINAL_HELP: [(&str, &str); 31] = [
+    ("files", "Files to check even if --ignore matches"),
+    ("mod_sys", "Allow system package managers"),
+    ("no_mod_sys", "Never use system package managers"),
+    ("version", "Clang version: 18, latest, or a path"),
+    ("verbosity", "Log level: info or debug"),
+    ("strict", "Exit with 1 when any check fails"),
+    ("extensions", "File extensions to check"),
+    ("repo_root", "Repository root (default: .)"),
+    (
+        "lines_changed_only",
+        "true (added lines), diff or false (all)",
+    ),
+    ("files_changed_only", "Check only files changed in the diff"),
+    ("ignore", "Paths to ignore, separated by |"),
+    ("diff_base", "Git ref or commit count to diff against"),
+    ("ignore_index", "Leave staged changes out of the diff"),
+    ("style", "file, llvm (default), ... or '' to skip"),
+    ("ignore_format", "Like --ignore, for clang-format only"),
+    ("ignore_tidy", "Like --ignore, for clang-tidy only"),
+    ("tidy_checks", "Checks, or '' to use only .clang-tidy"),
+    ("database", "Folder with compile_commands.json"),
+    ("extra_arg", "Extra compiler argument (repeatable)"),
+    ("thread_comments", "PR comment: true, false or update"),
+    ("no_lgtm", "No comment when all checks pass"),
+    ("step_summary", "Write a workflow step summary"),
+    ("summary_output_file", "Write the summary comment to a file"),
+    ("sarif_file", "Write clang-tidy findings as SARIF"),
+    ("code_quality_file", "Write a GitLab Code Quality report"),
+    ("file_annotations", "Annotate files (default: true)"),
+    ("pr_review", "Post a PR review with suggestions"),
+    ("passive_reviews", "Reviews never approve or block"),
+    ("gen_patch", "Write the fixes to a patch file"),
+    ("gen_patch_path", "Patch file path (implies --gen-patch)"),
+    ("fix", "Apply the fixes to the files"),
+];
+
+/// The footer of the terminal help.
+#[cfg(feature = "bin")]
+const TERMINAL_HELP_FOOTER: &str = "\
+Environment variables:
+  Each option can also be set with CPP_LINTER_<OPTION>, eg. --tidy-checks
+  is CPP_LINTER_TIDY_CHECKS. Exceptions: --version is CPP_LINTER_CLANG_VERSION,
+  --strict is CPP_LINTER_STRICT_EXIT, --gen-patch-path is GEN_PATCH_PATH,
+  and --mod-sys/--no-mod-sys have none.
+
+Docs: https://cpp-linter.github.io/cpp-linter-rs/cli/";
+
+/// The command that parses the command line.
+///
+/// It is [`Cli::command()`] with a help that fits a terminal:
+/// one line per option, and the environment variables explained once
+/// in the footer. The full help (the doc comments) is in the docs.
+#[cfg(feature = "bin")]
+pub fn terminal_command() -> clap::Command {
+    use clap::{
+        CommandFactory,
+        builder::{Resettable, StyledStr},
+    };
+    Cli::command()
+        .mut_args(|arg| {
+            let id = arg.get_id().as_str();
+            let help = TERMINAL_HELP.iter().find(|(name, _)| *name == id);
+            let mut arg = arg.hide_env(true);
+            if let Some((_, help)) = help {
+                arg = arg.help(*help).long_help(Resettable::<StyledStr>::Reset);
+            }
+            if arg.get_action().takes_values() {
+                arg = arg.hide_default_value(true).hide_possible_values(true);
+            }
+            arg
+        })
+        .after_help(TERMINAL_HELP_FOOTER)
 }
 
 #[cfg(all(test, feature = "bin"))]
@@ -1123,5 +1226,47 @@ mod test {
         let extra_args = convert_extra_arg_val(&args.tidy_options.extra_arg);
         assert_eq!(extra_args.len(), 2);
         assert_eq!(extra_args, ["-std=c++17", "-Wall"])
+    }
+
+    #[test]
+    fn terminal_help_has_one_line_per_option() {
+        let mut cmd = super::terminal_command().term_width(80);
+        for arg in cmd.get_arguments() {
+            if arg.is_hide_set() || ["help"].contains(&arg.get_id().as_str()) {
+                continue;
+            }
+            assert!(
+                super::TERMINAL_HELP
+                    .iter()
+                    .any(|(id, _)| *id == arg.get_id().as_str()),
+                "{} has no one-line help in TERMINAL_HELP",
+                arg.get_id()
+            );
+        }
+        let help = cmd.render_help().to_string();
+        // `--help` prints the same one-line help as `-h`
+        let long = cmd
+            .clone()
+            .try_get_matches_from(["cpp-linter", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(help, long);
+        for line in help.lines() {
+            assert!(line.len() <= 80, "help line is too long: {line:?}");
+        }
+        assert!(help.lines().count() < 70);
+    }
+
+    #[test]
+    fn terminal_command_keeps_doc_comments_for_docs() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let strict = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "strict")
+            .unwrap();
+        // the docs page is generated from the long help, so it must stay
+        let long_help = strict.get_long_help().unwrap().to_string();
+        assert!(long_help.contains("\n- `2`: the command line arguments are invalid."));
     }
 }
