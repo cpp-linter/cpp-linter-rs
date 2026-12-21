@@ -26,6 +26,18 @@ struct VersionEntry {
     version: String,
     /// The release tag that holds this LLVM version's binaries.
     tag: String,
+    /// Earlier patch versions of this major version (each with its newest build),
+    /// for projects that pin a full version, such as `=21.1.0`.
+    #[serde(default)]
+    older_releases: Vec<OlderRelease>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct OlderRelease {
+    /// The full LLVM version (for example, `21.1.0`).
+    version: String,
+    /// The release tag that holds this LLVM version's binaries.
+    tag: String,
 }
 
 fn main() {
@@ -80,10 +92,28 @@ fn main() {
     println!("cargo:rustc-env=MAX_CLANG_TOOLS_VERSION={max_ver}");
 
     // Each LLVM version is published in its own release.
-    let release_tags = index
+    // List them oldest first, so the downloader can pick the newest that matches.
+    let mut releases = index
         .versions
         .values()
-        .map(|entry| format!("    ({:?}, {:?}),\n", entry.version, entry.tag))
+        .flat_map(|entry| {
+            std::iter::once((&entry.version, &entry.tag)).chain(
+                entry
+                    .older_releases
+                    .iter()
+                    .map(|older| (&older.version, &older.tag)),
+            )
+        })
+        .collect::<Vec<_>>();
+    releases.sort_by_key(|(version, _)| {
+        version
+            .split('.')
+            .map(|n| n.parse::<u32>().unwrap_or_default())
+            .collect::<Vec<_>>()
+    });
+    let release_tags = releases
+        .iter()
+        .map(|(version, tag)| format!("    ({version:?}, {tag:?}),\n"))
         .collect::<String>();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(
