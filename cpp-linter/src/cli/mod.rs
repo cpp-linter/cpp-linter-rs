@@ -168,7 +168,7 @@ pub struct GeneralOptions {
     )]
     pub version: RequestedVersion,
 
-    /// This controls the log messages' verbosity.
+    /// The log verbosity.
     ///
     /// This option does not affect the verbosity of resulting
     /// thread comments or file annotations.
@@ -313,7 +313,7 @@ pub struct SourceOptions {
     )]
     pub repo_root: PathBuf,
 
-    /// This controls what part of the files are analyzed.
+    /// Which lines of the files to analyze.
     #[cfg_attr(
         feature = "bin",
         arg(
@@ -329,7 +329,7 @@ pub struct SourceOptions {
     )]
     pub lines_changed_only: LinesChangedOnly,
 
-    /// Set this option to false to analyze any source files in the repo.
+    /// Only analyze the files changed in the diff.
     ///
     /// This is automatically enabled if
     /// [`--lines-changed-only`](#-l-lines-changed-only) is enabled.
@@ -364,7 +364,7 @@ pub struct SourceOptions {
     )]
     pub files_changed_only: bool,
 
-    /// Set this option with path(s) to ignore (or not ignore).
+    /// Paths to ignore (or not ignore).
     ///
     /// - In the case of multiple paths, you can use `|` to separate each path.
     /// - There is no need to use `./` for each entry; a blank entry
@@ -393,7 +393,7 @@ pub struct SourceOptions {
     )]
     pub ignore: Vec<String>,
 
-    /// The git reference to use as the base for diffing changed files.
+    /// The git ref to diff the changed files against.
     ///
     /// This can be any valid git ref, such as a branch name, tag name, or commit SHA.
     /// If it is an integer, then it is treated as the number of parent commits from HEAD.
@@ -412,8 +412,8 @@ pub struct SourceOptions {
     )]
     pub diff_base: Option<String>,
 
-    /// Assert this switch to ignore any staged changes when
-    /// generating a diff of changed files.
+    /// Ignore staged changes when diffing the changed files.
+    ///
     /// Useful when used with [`--diff-base`](#-b-diff-base).
     #[cfg_attr(
         feature = "bin",
@@ -462,8 +462,7 @@ pub struct FormatOptions {
     )]
     pub style: String,
 
-    /// Similar to [`--ignore`](#-i-ignore) but applied
-    /// exclusively to files analyzed by clang-format.
+    /// Like `--ignore`, but only for clang-format.
     #[cfg_attr(
         feature = "bin",
         arg(
@@ -486,8 +485,7 @@ pub struct FormatOptions {
     group(id = "Clang-tidy options", multiple = true, required = false)
 )]
 pub struct TidyOptions {
-    /// Similar to [`--ignore`](#-i-ignore) but applied
-    /// exclusively to files analyzed by clang-tidy.
+    /// Like `--ignore`, but only for clang-tidy.
     #[cfg_attr(
         feature = "bin",
         arg(
@@ -532,7 +530,7 @@ pub struct TidyOptions {
     ))]
     pub tidy_checks: String,
 
-    /// The path that is used to read a compile command database.
+    /// The path to read a compile command database from.
     ///
     /// For example, it can be a CMake build directory in which a file named
     /// compile_commands.json exists (set `CMAKE_EXPORT_COMPILE_COMMANDS` to `ON`).
@@ -554,7 +552,7 @@ pub struct TidyOptions {
     )]
     pub database: Option<PathBuf>,
 
-    /// A string of extra arguments passed to clang-tidy for use as compiler arguments.
+    /// An extra compiler argument for clang-tidy.
     ///
     /// This can be specified more than once for each
     /// additional argument. Recommend using quotes around the value and
@@ -582,7 +580,7 @@ pub struct TidyOptions {
     group(id = "Feedback options", multiple = true, required = false)
 )]
 pub struct FeedbackOptions {
-    /// Set this option to true to enable the use of thread comments as feedback.
+    /// Use thread comments as feedback.
     ///
     /// > [!NOTE]
     /// > To use thread comments, the `GITHUB_TOKEN` (provided by
@@ -604,8 +602,7 @@ pub struct FeedbackOptions {
     ))]
     pub thread_comments: ThreadComments,
 
-    /// Set this option to true or false to enable or disable the use of a
-    /// thread comment that basically says 'Looks Good To Me' (when all checks pass).
+    /// Skip the 'Looks Good To Me' thread comment when all checks pass.
     ///
     /// > [!IMPORTANT]
     /// > The [`--thread-comments`](#-t-thread-comments)
@@ -622,8 +619,7 @@ pub struct FeedbackOptions {
     ))]
     pub no_lgtm: bool,
 
-    /// Set this option to true or false to enable or disable the use of
-    /// a workflow step summary when the run has concluded.
+    /// Write a workflow step summary when the run has concluded.
     #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_STEP_SUMMARY",
         short = 'w',
         long,
@@ -637,7 +633,7 @@ pub struct FeedbackOptions {
     ))]
     pub step_summary: bool,
 
-    /// Provide this option with a path to which a summary comment is written.
+    /// Write the summary comment to this file.
     ///
     /// A relative path is relative to the current working directory.
     #[cfg_attr(
@@ -653,11 +649,10 @@ pub struct FeedbackOptions {
     )]
     pub summary_output_file: Option<PathBuf>,
 
-    /// Provide this option with a path to which clang-tidy diagnostics are
-    /// written in the [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
-    /// format.
+    /// Write clang-tidy diagnostics to this SARIF file.
     ///
-    /// A relative path is relative to the current working directory.
+    /// The file uses the [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
+    /// format. A relative path is relative to the current working directory.
     /// Use `-` to write the SARIF log to stdout instead of a file.
     /// Outside CI, log messages (including file annotations) and the generated patch
     /// then go to stderr, so stdout holds only the SARIF log.
@@ -687,11 +682,11 @@ pub struct FeedbackOptions {
     )]
     pub sarif_file: Option<PathBuf>,
 
-    /// Provide this option with a path to which clang-format and clang-tidy
-    /// findings are written as a
-    /// [GitLab Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/#code-quality-report-format).
+    /// Write clang-format and clang-tidy findings to this GitLab Code Quality report.
     ///
-    /// A relative path is relative to the current working directory.
+    /// The file uses the
+    /// [GitLab Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/#code-quality-report-format)
+    /// format. A relative path is relative to the current working directory.
     /// Use `-` to write the report to stdout instead of a file. As with `--sarif-file -`,
     /// log messages and the generated patch then go to stderr outside CI.
     /// Only one of `--sarif-file` and `--code-quality-file` can be `-`.
@@ -720,8 +715,7 @@ pub struct FeedbackOptions {
     )]
     pub code_quality_file: Option<PathBuf>,
 
-    /// Set this option to false to disable the use of
-    /// file annotations as feedback.
+    /// Use file annotations as feedback.
     ///
     /// > [!NOTE]
     /// > GitHub shows only the first 10 annotations of each level
@@ -740,7 +734,7 @@ pub struct FeedbackOptions {
     ))]
     pub file_annotations: bool,
 
-    /// Set to `true` to enable Pull Request reviews.
+    /// Use Pull Request reviews as feedback.
     ///
     /// v1's `--tidy-review` and `--format-review` are aliases of this option.
     /// It can be given more than once; reviews are enabled if any value is `true`.
@@ -758,8 +752,7 @@ pub struct FeedbackOptions {
     ))]
     pub pr_review: Vec<bool>,
 
-    /// Set to `true` to prevent Pull Request reviews from
-    /// approving or requesting changes.
+    /// Prevent Pull Request reviews from approving or requesting changes.
     #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_PASSIVE_REVIEWS",
         short = 'R',
         long,
@@ -773,7 +766,7 @@ pub struct FeedbackOptions {
     ))]
     pub passive_reviews: bool,
 
-    /// Set to `true` to generate a patch file of applied clang fixes.
+    /// Write the clang fixes to a patch file.
     ///
     /// The path to the generated patch file is printed in the logs and
     /// set as the output variable `fix-patch-path` in CI workflows.
@@ -818,7 +811,7 @@ pub struct FeedbackOptions {
     )]
     pub gen_patch_path: Option<PathBuf>,
 
-    /// Set to `true` to apply the clang fixes to the files, like `clang-tidy --fix`.
+    /// Apply the clang fixes to the files, like `clang-tidy --fix`.
     ///
     /// The fixes are the same ones that [`--gen-patch`](#-gen-patch) writes to a patch:
     /// clang-format fixes and clang-tidy fixes, limited by
@@ -928,86 +921,6 @@ pub fn ignore_patterns(values: &[String]) -> Vec<&str> {
         return vec![];
     }
     values.iter().map(String::as_str).collect()
-}
-
-/// The one-line help of each option, as `-h` and `--help` show it in a terminal.
-///
-/// The doc comments stay the full reference. They are also the source of the
-/// CLI page in the docs, so they are left as they are.
-#[cfg(feature = "bin")]
-const TERMINAL_HELP: [(&str, &str); 31] = [
-    ("files", "Files to check even if --ignore matches"),
-    ("mod_sys", "Allow system package managers"),
-    ("no_mod_sys", "Never use system package managers"),
-    ("version", "Clang version: 18, latest, or a path"),
-    ("verbosity", "Log level: info or debug"),
-    ("strict", "Exit with 1 when any check fails"),
-    ("extensions", "File extensions to check"),
-    ("repo_root", "Repository root (default: .)"),
-    (
-        "lines_changed_only",
-        "true (added lines), diff or false (all)",
-    ),
-    ("files_changed_only", "Check only files changed in the diff"),
-    ("ignore", "Paths to ignore, separated by |"),
-    ("diff_base", "Git ref or commit count to diff against"),
-    ("ignore_index", "Leave staged changes out of the diff"),
-    ("style", "file, llvm (default), ... or '' to skip"),
-    ("ignore_format", "Like --ignore, for clang-format only"),
-    ("ignore_tidy", "Like --ignore, for clang-tidy only"),
-    ("tidy_checks", "Checks, or '' to use only .clang-tidy"),
-    ("database", "Folder with compile_commands.json"),
-    ("extra_arg", "Extra compiler argument (repeatable)"),
-    ("thread_comments", "PR comment: true, false or update"),
-    ("no_lgtm", "No comment when all checks pass"),
-    ("step_summary", "Write a workflow step summary"),
-    ("summary_output_file", "Write the summary comment to a file"),
-    ("sarif_file", "Write clang-tidy findings as SARIF"),
-    ("code_quality_file", "Write a GitLab Code Quality report"),
-    ("file_annotations", "Annotate files (default: true)"),
-    ("pr_review", "Post a PR review with suggestions"),
-    ("passive_reviews", "Reviews never approve or block"),
-    ("gen_patch", "Write the fixes to a patch file"),
-    ("gen_patch_path", "Patch file path (implies --gen-patch)"),
-    ("fix", "Apply the fixes to the files"),
-];
-
-/// The footer of the terminal help.
-#[cfg(feature = "bin")]
-const TERMINAL_HELP_FOOTER: &str = "\
-Environment variables:
-  Each option can also be set with CPP_LINTER_<OPTION>, eg. --tidy-checks
-  is CPP_LINTER_TIDY_CHECKS. Exceptions: --version is CPP_LINTER_CLANG_VERSION,
-  --strict is CPP_LINTER_STRICT_EXIT, --gen-patch-path is GEN_PATCH_PATH,
-  and --mod-sys/--no-mod-sys have none.
-
-Docs: https://cpp-linter.github.io/cpp-linter-rs/cli/";
-
-/// The command that parses the command line.
-///
-/// It is [`Cli::command()`] with a help that fits a terminal:
-/// one line per option, and the environment variables explained once
-/// in the footer. The full help (the doc comments) is in the docs.
-#[cfg(feature = "bin")]
-pub fn terminal_command() -> clap::Command {
-    use clap::{
-        CommandFactory,
-        builder::{Resettable, StyledStr},
-    };
-    Cli::command()
-        .mut_args(|arg| {
-            let id = arg.get_id().as_str();
-            let help = TERMINAL_HELP.iter().find(|(name, _)| *name == id);
-            let mut arg = arg.hide_env(true);
-            if let Some((_, help)) = help {
-                arg = arg.help(*help).long_help(Resettable::<StyledStr>::Reset);
-            }
-            if arg.get_action().takes_values() {
-                arg = arg.hide_default_value(true).hide_possible_values(true);
-            }
-            arg
-        })
-        .after_help(TERMINAL_HELP_FOOTER)
 }
 
 #[cfg(all(test, feature = "bin"))]
@@ -1229,43 +1142,14 @@ mod test {
     }
 
     #[test]
-    fn terminal_help_has_one_line_per_option() {
-        let mut cmd = super::terminal_command().term_width(80);
-        for arg in cmd.get_arguments() {
-            if arg.is_hide_set() || ["help"].contains(&arg.get_id().as_str()) {
-                continue;
-            }
-            assert!(
-                super::TERMINAL_HELP
-                    .iter()
-                    .any(|(id, _)| *id == arg.get_id().as_str()),
-                "{} has no one-line help in TERMINAL_HELP",
-                arg.get_id()
-            );
-        }
-        let help = cmd.render_help().to_string();
-        // `--help` prints the same one-line help as `-h`
-        let long = cmd
-            .clone()
-            .try_get_matches_from(["cpp-linter", "--help"])
-            .unwrap_err()
-            .to_string();
-        assert_eq!(help, long);
-        for line in help.lines() {
-            assert!(line.len() <= 80, "help line is too long: {line:?}");
-        }
-        assert!(help.lines().count() < 70);
-    }
-
-    #[test]
-    fn terminal_command_keeps_doc_comments_for_docs() {
+    fn strict_help_keeps_exit_code_list() {
         use clap::CommandFactory;
         let cmd = Cli::command();
         let strict = cmd
             .get_arguments()
             .find(|a| a.get_id() == "strict")
             .unwrap();
-        // the docs page is generated from the long help, so it must stay
+        // the docs page is generated from the long help
         let long_help = strict.get_long_help().unwrap().to_string();
         assert!(long_help.contains("\n- `2`: the command line arguments are invalid."));
     }
