@@ -23,7 +23,8 @@ docs = [
     "markdown-gfm-admonition==0.3.0",
     "mkdocs-ng==1.11.4",
     "mkdocs-gen-files==0.6.1",
-    "mkdocs-include-markdown-plugin==7.3.2",
+    # wcmatch, which this plugin needs, has no fixed release for Python 3.10
+    "mkdocs-include-markdown-plugin==7.3.2; python_version >= '3.11'",
     "mkdocs-ng-material==9.8.2",
     "pyyaml==6.0.3",
 ]

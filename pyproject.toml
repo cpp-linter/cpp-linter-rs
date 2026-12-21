@@ -53,7 +53,8 @@ manifest-path = "bindings/python/Cargo.toml"
 [dependency-groups]
 dev = [
     "mypy==2.4.1",
-    "pre-commit>=4.3.0",
+    # filelock, which pre-commit needs, has no fixed release for Python 3.10
+    "pre-commit>=4.3.0; python_version >= '3.11'",
     "ruff==0.17.7",
 ]
 test = [
