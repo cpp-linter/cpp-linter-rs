@@ -20,10 +20,10 @@ pub use structs::{ClangParams, FeedbackInput, LinesChangedOnly, ThreadComments};
 #[cfg(feature = "bin")]
 #[derive(Debug, Clone, PartialEq, Eq, ValueEnum)]
 pub enum Verbosity {
-    /// Enables the [`log::Level::Info`] log level and above.
+    /// Show info messages and above.
     #[value(alias = "20")]
     Info,
-    /// Enables the [`log::Level::Debug`] log level and above.
+    /// Also show debug messages.
     #[value(alias = "10")]
     Debug,
 }
@@ -168,7 +168,7 @@ pub struct GeneralOptions {
     )]
     pub version: RequestedVersion,
 
-    /// This controls the log messages' verbosity.
+    /// The log verbosity.
     ///
     /// This option does not affect the verbosity of resulting
     /// thread comments or file annotations.
@@ -180,7 +180,8 @@ pub struct GeneralOptions {
             default_value = "info",
             default_missing_value = "debug",
             num_args = 0..=1,
-            help_heading = "General options"
+            help_heading = "General options",
+            value_name = "LEVEL",
         )
     )]
     pub verbosity: Verbosity,
@@ -214,6 +215,8 @@ pub struct GeneralOptions {
             action = ArgAction::Set,
             value_parser = FalseyValueParser::new(),
             help_heading = "General options",
+            value_name = "BOOL",
+            verbatim_doc_comment,
         )
     )]
     pub strict: bool,
@@ -287,7 +290,8 @@ pub struct SourceOptions {
             value_delimiter = ',',
             default_value = "c,h,C,H,cpp,hpp,cc,hh,c++,h++,cxx,hxx",
             value_parser = parse_extension,
-            help_heading = "Source options"
+            help_heading = "Source options",
+            value_name = "EXTS",
         )
     )]
     pub extensions: Vec<String>,
@@ -303,12 +307,13 @@ pub struct SourceOptions {
             short,
             long,
             default_value = ".",
-            help_heading = "Source options"
+            help_heading = "Source options",
+            value_name = "DIR",
         )
     )]
     pub repo_root: PathBuf,
 
-    /// This controls what part of the files are analyzed.
+    /// Which lines of the files to analyze.
     #[cfg_attr(
         feature = "bin",
         arg(
@@ -317,13 +322,14 @@ pub struct SourceOptions {
             long,
             default_value = "true",
             help_heading = "Source options",
+            value_name = "WHICH",
             ignore_case = true,
             verbatim_doc_comment
         )
     )]
     pub lines_changed_only: LinesChangedOnly,
 
-    /// Set this option to false to analyze any source files in the repo.
+    /// Only analyze the files changed in the diff.
     ///
     /// This is automatically enabled if
     /// [`--lines-changed-only`](#-l-lines-changed-only) is enabled.
@@ -352,12 +358,13 @@ pub struct SourceOptions {
             action = ArgAction::Set,
             value_parser = FalseyValueParser::new(),
             help_heading = "Source options",
+            value_name = "BOOL",
             verbatim_doc_comment,
         )
     )]
     pub files_changed_only: bool,
 
-    /// Set this option with path(s) to ignore (or not ignore).
+    /// Paths to ignore (or not ignore).
     ///
     /// - In the case of multiple paths, you can use `|` to separate each path.
     /// - There is no need to use `./` for each entry; a blank entry
@@ -380,12 +387,13 @@ pub struct SourceOptions {
             value_delimiter = '|',
             default_value = ".github|target",
             help_heading = "Source options",
+            value_name = "PATHS",
             verbatim_doc_comment
         )
     )]
     pub ignore: Vec<String>,
 
-    /// The git reference to use as the base for diffing changed files.
+    /// The git ref to diff the changed files against.
     ///
     /// This can be any valid git ref, such as a branch name, tag name, or commit SHA.
     /// If it is an integer, then it is treated as the number of parent commits from HEAD.
@@ -404,8 +412,8 @@ pub struct SourceOptions {
     )]
     pub diff_base: Option<String>,
 
-    /// Assert this switch to ignore any staged changes when
-    /// generating a diff of changed files.
+    /// Ignore staged changes when diffing the changed files.
+    ///
     /// Useful when used with [`--diff-base`](#-b-diff-base).
     #[cfg_attr(
         feature = "bin",
@@ -454,8 +462,7 @@ pub struct FormatOptions {
     )]
     pub style: String,
 
-    /// Similar to [`--ignore`](#-i-ignore) but applied
-    /// exclusively to files analyzed by clang-format.
+    /// Like `--ignore`, but only for clang-format.
     #[cfg_attr(
         feature = "bin",
         arg(
@@ -463,7 +470,8 @@ pub struct FormatOptions {
             short = 'M',
             long,
             value_delimiter = '|',
-            help_heading = "Clang-format options"
+            help_heading = "Clang-format options",
+            value_name = "PATHS",
         )
     )]
     pub ignore_format: Option<Vec<String>>,
@@ -477,8 +485,7 @@ pub struct FormatOptions {
     group(id = "Clang-tidy options", multiple = true, required = false)
 )]
 pub struct TidyOptions {
-    /// Similar to [`--ignore`](#-i-ignore) but applied
-    /// exclusively to files analyzed by clang-tidy.
+    /// Like `--ignore`, but only for clang-tidy.
     #[cfg_attr(
         feature = "bin",
         arg(
@@ -486,7 +493,8 @@ pub struct TidyOptions {
             short = 'D',
             long,
             value_delimiter = '|',
-            help_heading = "Clang-tidy options"
+            help_heading = "Clang-tidy options",
+            value_name = "PATHS",
         )
     )]
     pub ignore_tidy: Option<Vec<String>>,
@@ -517,11 +525,12 @@ pub struct TidyOptions {
         default_missing_value = "",
         num_args = 0..=1,
         help_heading = "Clang-tidy options",
+        value_name = "CHECKS",
         verbatim_doc_comment
     ))]
     pub tidy_checks: String,
 
-    /// The path that is used to read a compile command database.
+    /// The path to read a compile command database from.
     ///
     /// For example, it can be a CMake build directory in which a file named
     /// compile_commands.json exists (set `CMAKE_EXPORT_COMPILE_COMMANDS` to `ON`).
@@ -543,7 +552,7 @@ pub struct TidyOptions {
     )]
     pub database: Option<PathBuf>,
 
-    /// A string of extra arguments passed to clang-tidy for use as compiler arguments.
+    /// An extra compiler argument for clang-tidy.
     ///
     /// This can be specified more than once for each
     /// additional argument. Recommend using quotes around the value and
@@ -557,6 +566,7 @@ pub struct TidyOptions {
         long,
         action = ArgAction::Append,
         help_heading = "Clang-tidy options",
+        value_name = "ARG",
         verbatim_doc_comment
     ))]
     pub extra_arg: Vec<String>,
@@ -570,7 +580,7 @@ pub struct TidyOptions {
     group(id = "Feedback options", multiple = true, required = false)
 )]
 pub struct FeedbackOptions {
-    /// Set this option to true to enable the use of thread comments as feedback.
+    /// Use thread comments as feedback.
     ///
     /// > [!NOTE]
     /// > To use thread comments, the `GITHUB_TOKEN` (provided by
@@ -586,13 +596,13 @@ pub struct FeedbackOptions {
         default_missing_value = "update",
         num_args = 0..=1,
         help_heading = "Feedback options",
+        value_name = "WHEN",
         ignore_case = true,
         verbatim_doc_comment
     ))]
     pub thread_comments: ThreadComments,
 
-    /// Set this option to true or false to enable or disable the use of a
-    /// thread comment that basically says 'Looks Good To Me' (when all checks pass).
+    /// Skip the 'Looks Good To Me' thread comment when all checks pass.
     ///
     /// > [!IMPORTANT]
     /// > The [`--thread-comments`](#-t-thread-comments)
@@ -604,12 +614,12 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
         verbatim_doc_comment,
     ))]
     pub no_lgtm: bool,
 
-    /// Set this option to true or false to enable or disable the use of
-    /// a workflow step summary when the run has concluded.
+    /// Write a workflow step summary when the run has concluded.
     #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_STEP_SUMMARY",
         short = 'w',
         long,
@@ -619,10 +629,11 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
     ))]
     pub step_summary: bool,
 
-    /// Provide this option with a path to which a summary comment is written.
+    /// Write the summary comment to this file.
     ///
     /// A relative path is relative to the current working directory.
     #[cfg_attr(
@@ -638,11 +649,10 @@ pub struct FeedbackOptions {
     )]
     pub summary_output_file: Option<PathBuf>,
 
-    /// Provide this option with a path to which clang-tidy diagnostics are
-    /// written in the [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
-    /// format.
+    /// Write clang-tidy diagnostics to this SARIF file.
     ///
-    /// A relative path is relative to the current working directory.
+    /// The file uses the [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
+    /// format. A relative path is relative to the current working directory.
     /// Use `-` to write the SARIF log to stdout instead of a file.
     /// Outside CI, log messages (including file annotations) and the generated patch
     /// then go to stderr, so stdout holds only the SARIF log.
@@ -667,15 +677,16 @@ pub struct FeedbackOptions {
             long,
             value_name = "PATH",
             help_heading = "Feedback options",
+            verbatim_doc_comment,
         )
     )]
     pub sarif_file: Option<PathBuf>,
 
-    /// Provide this option with a path to which clang-format and clang-tidy
-    /// findings are written as a
-    /// [GitLab Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/#code-quality-report-format).
+    /// Write clang-format and clang-tidy findings to this GitLab Code Quality report.
     ///
-    /// A relative path is relative to the current working directory.
+    /// The file uses the
+    /// [GitLab Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/#code-quality-report-format)
+    /// format. A relative path is relative to the current working directory.
     /// Use `-` to write the report to stdout instead of a file. As with `--sarif-file -`,
     /// log messages and the generated patch then go to stderr outside CI.
     /// Only one of `--sarif-file` and `--code-quality-file` can be `-`.
@@ -699,12 +710,12 @@ pub struct FeedbackOptions {
             long,
             value_name = "PATH",
             help_heading = "Feedback options",
+            verbatim_doc_comment,
         )
     )]
     pub code_quality_file: Option<PathBuf>,
 
-    /// Set this option to false to disable the use of
-    /// file annotations as feedback.
+    /// Use file annotations as feedback.
     ///
     /// > [!NOTE]
     /// > GitHub shows only the first 10 annotations of each level
@@ -718,10 +729,12 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
+        verbatim_doc_comment,
     ))]
     pub file_annotations: bool,
 
-    /// Set to `true` to enable Pull Request reviews.
+    /// Use Pull Request reviews as feedback.
     ///
     /// v1's `--tidy-review` and `--format-review` are aliases of this option.
     /// It can be given more than once; reviews are enabled if any value is `true`.
@@ -733,13 +746,13 @@ pub struct FeedbackOptions {
         action = ArgAction::Append,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
         aliases = ["format-review", "tidy-review"],
         short_aliases = ['d', 'm'],
     ))]
     pub pr_review: Vec<bool>,
 
-    /// Set to `true` to prevent Pull Request reviews from
-    /// approving or requesting changes.
+    /// Prevent Pull Request reviews from approving or requesting changes.
     #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_PASSIVE_REVIEWS",
         short = 'R',
         long,
@@ -749,10 +762,11 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
     ))]
     pub passive_reviews: bool,
 
-    /// Set to `true` to generate a patch file of applied clang fixes.
+    /// Write the clang fixes to a patch file.
     ///
     /// The path to the generated patch file is printed in the logs and
     /// set as the output variable `fix-patch-path` in CI workflows.
@@ -765,6 +779,7 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
     ))]
     pub gen_patch: bool,
 
@@ -796,7 +811,7 @@ pub struct FeedbackOptions {
     )]
     pub gen_patch_path: Option<PathBuf>,
 
-    /// Set to `true` to apply the clang fixes to the files, like `clang-tidy --fix`.
+    /// Apply the clang fixes to the files, like `clang-tidy --fix`.
     ///
     /// The fixes are the same ones that [`--gen-patch`](#-gen-patch) writes to a patch:
     /// clang-format fixes and clang-tidy fixes, limited by
@@ -815,6 +830,7 @@ pub struct FeedbackOptions {
         action = ArgAction::Set,
         value_parser = FalseyValueParser::new(),
         help_heading = "Feedback options",
+        value_name = "BOOL",
     ))]
     pub fix: bool,
 }
@@ -1123,5 +1139,18 @@ mod test {
         let extra_args = convert_extra_arg_val(&args.tidy_options.extra_arg);
         assert_eq!(extra_args.len(), 2);
         assert_eq!(extra_args, ["-std=c++17", "-Wall"])
+    }
+
+    #[test]
+    fn strict_help_keeps_exit_code_list() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let strict = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "strict")
+            .unwrap();
+        // the docs page is generated from the long help
+        let long_help = strict.get_long_help().unwrap().to_string();
+        assert!(long_help.contains("\n- `2`: the command line arguments are invalid."));
     }
 }
