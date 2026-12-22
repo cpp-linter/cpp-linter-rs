@@ -108,8 +108,11 @@ mod supported_platform {
 
     const CLANG_TOOLS_REPO: &str = "https://github.com/cpp-linter/clang-tools-static-binaries";
 
-    /// Each available LLVM version (one per major version)
+    /// Each available LLVM version (oldest first)
     /// and the release tag that holds its binaries.
+    ///
+    /// Besides the newest version of each major version, this lists
+    /// earlier patch versions, for projects that pin a full version.
     const RELEASE_TAGS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/release_tags.rs"));
 
     impl StaticDistDownloader {
@@ -377,6 +380,37 @@ mod supported_platform {
             // a newer version of the same major that is not published
             let req_ver = VersionReq::parse(&format!(">{newest}, <{}", newest.major + 1)).unwrap();
             assert_eq!(StaticDistDownloader::find_suitable_version(&req_ver), None);
+        }
+
+        /// Every published version can be pinned, not just the newest of its major version.
+        #[test]
+        fn find_every_published_version() {
+            assert!(
+                super::RELEASE_TAGS.len() > StaticDistDownloader::get_major_version_range().len()
+            );
+            for (ver, tag) in super::RELEASE_TAGS {
+                let req_ver = VersionReq::parse(&format!("={ver}")).unwrap();
+                let (found, found_tag) =
+                    StaticDistDownloader::find_suitable_version(&req_ver).unwrap();
+                assert_eq!(found.to_string(), *ver);
+                assert_eq!(found_tag, *tag);
+            }
+        }
+
+        /// A major version alone still means the newest version of that major version.
+        #[test]
+        fn find_newest_of_major() {
+            for major in StaticDistDownloader::get_major_version_range() {
+                let req_ver = VersionReq::parse(&major.to_string()).unwrap();
+                let (found, _) = StaticDistDownloader::find_suitable_version(&req_ver).unwrap();
+                let newest = super::RELEASE_TAGS
+                    .iter()
+                    .filter_map(|(ver, _)| semver::Version::parse(ver).ok())
+                    .filter(|ver| ver.major == u64::from(major))
+                    .max()
+                    .unwrap();
+                assert_eq!(found, newest);
+            }
         }
 
         #[test]
