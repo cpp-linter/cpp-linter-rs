@@ -1,0 +1,12 @@
+{
+  "name": "cpp-linter",
+  "owner": { "name": "cpp-linter" },
+  "description": "clang-format and clang-tidy for C/C++ code written with Claude Code",
+  "plugins": [
+    {
+      "name": "cpp-linter",
+      "source": "./claude-plugin",
+      "description": "Checks the C/C++ lines Claude changed with clang-format and clang-tidy before it finishes"
+    }
+  ]
+}

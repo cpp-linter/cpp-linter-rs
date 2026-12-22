@@ -1,0 +1,9 @@
+{
+  "name": "cpp-linter",
+  "version": "0.1.0",
+  "description": "Checks the C/C++ lines Claude changed with clang-format and clang-tidy before it finishes",
+  "author": { "name": "cpp-linter", "url": "https://cpp-linter.github.io" },
+  "homepage": "https://cpp-linter.github.io/ai-coding-agents/",
+  "repository": "https://github.com/cpp-linter/cpp-linter-rs",
+  "license": "MIT"
+}
