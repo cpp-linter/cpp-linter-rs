@@ -21,23 +21,22 @@ struct StaticBinariesIndex {
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct VersionEntry {
+struct VersionInfo {
     /// The full LLVM version (for example, `12.0.1`).
     version: String,
     /// The release tag that holds this LLVM version's binaries.
     tag: String,
-    /// Earlier patch versions of this major version (each with its newest build),
-    /// for projects that pin a full version, such as `=21.1.0`.
-    #[serde(default)]
-    older_releases: Vec<OlderRelease>,
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct OlderRelease {
-    /// The full LLVM version (for example, `21.1.0`).
-    version: String,
-    /// The release tag that holds this LLVM version's binaries.
-    tag: String,
+struct VersionEntry {
+    /// The newest version of this major version.
+    #[serde(flatten)]
+    newest: VersionInfo,
+    /// Earlier patch versions of this major version (each with its newest build),
+    /// for projects that pin a full version, such as `=21.1.0`.
+    #[serde(default)]
+    older_releases: Vec<VersionInfo>,
 }
 
 fn main() {
@@ -96,24 +95,17 @@ fn main() {
     let mut releases = index
         .versions
         .values()
-        .flat_map(|entry| {
-            std::iter::once((&entry.version, &entry.tag)).chain(
-                entry
-                    .older_releases
-                    .iter()
-                    .map(|older| (&older.version, &older.tag)),
-            )
-        })
+        .flat_map(|entry| std::iter::once(&entry.newest).chain(&entry.older_releases))
         .collect::<Vec<_>>();
-    releases.sort_by_key(|(version, _)| {
-        version
+    releases.sort_by_key(|info| {
+        info.version
             .split('.')
             .map(|n| n.parse::<u32>().unwrap_or_default())
             .collect::<Vec<_>>()
     });
     let release_tags = releases
         .iter()
-        .map(|(version, tag)| format!("    ({version:?}, {tag:?}),\n"))
+        .map(|info| format!("    ({:?}, {:?}),\n", info.version, info.tag))
         .collect::<String>();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(
