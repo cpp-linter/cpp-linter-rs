@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- markdownlint-disable MD024 -->
 
+## [0.4.3] - 2026-12-22
+
+### <!-- 4 --> 🛠️ Fixed
+
+- Install earlier patch versions of the static binaries by @shenxianpeng in [#669](https://github.com/cpp-linter/cpp-linter-rs/pull/669)
+
+[0.4.3]: https://github.com/cpp-linter/cpp-linter-rs/compare/clang-tools-manager/v0.4.2...clang-tools-manager/v0.4.3
+
+Full commit diff: [`clang-tools-manager/v0.4.2...clang-tools-manager/v0.4.3`][0.4.3]
+
 ## [0.4.2] - 2026-12-16
 
 ### <!-- 4 --> 🛠️ Fixed

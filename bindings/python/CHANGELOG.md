@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- markdownlint-disable MD024 -->
 
+## [2.0.1] - 2026-12-22
+
+### <!-- 4 --> 🛠️ Fixed
+
+- Install earlier patch versions of the static binaries by @shenxianpeng in [#669](https://github.com/cpp-linter/cpp-linter-rs/pull/669)
+- Avoid SIGPIPE when GitHub closes an idle connection by @burgholzer in [#672](https://github.com/cpp-linter/cpp-linter-rs/pull/672)
+
+### <!-- 6 --> 📦 Dependency updates
+
+- Bump the cargo group with 8 updates by @dependabot[bot] in [#662](https://github.com/cpp-linter/cpp-linter-rs/pull/662)
+- Bump jsonschema to 0.66.1 by @2bndy5 in [#666](https://github.com/cpp-linter/cpp-linter-rs/pull/666)
+
+### <!-- 8 --> 📝 Documentation
+
+- Shorten the -h descriptions and fix broken help lists by @shenxianpeng in [#668](https://github.com/cpp-linter/cpp-linter-rs/pull/668)
+
+### <!-- 9 --> 🗨️ Changed
+
+- Migrate chrono usage to jiff by @2bndy5 in [#661](https://github.com/cpp-linter/cpp-linter-rs/pull/661)
+
+[2.0.1]: https://github.com/cpp-linter/cpp-linter-rs/compare/cpp-linter-py/v2.0.0...cpp-linter-py/v2.0.1
+
+Full commit diff: [`cpp-linter-py/v2.0.0...cpp-linter-py/v2.0.1`][2.0.1]
+
 ## [2.0.0] - 2026-12-16
 
 The first stable release of cpp-linter v2, the Rust rewrite of cpp-linter. Coming from cpp-linter v1? Read the [migration guide](https://cpp-linter.github.io/cpp-linter-rs/migration/).
