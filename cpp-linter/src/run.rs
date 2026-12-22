@@ -6,6 +6,7 @@
 
 use std::{
     env, fs,
+    io::{Write, stdout},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -106,7 +107,11 @@ pub async fn run_main(args: Vec<String>) -> Result<()> {
     if matches!(cli.commands, Some(CliCommand::Version))
         || cli.general_options.version == RequestedVersion::NoValue
     {
-        println!("cpp-linter v{}", VERSION);
+        if let Err(err) = writeln!(stdout(), "cpp-linter v{}", VERSION)
+            && err.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            return Err(err.into());
+        }
         return Ok(());
     }
 
