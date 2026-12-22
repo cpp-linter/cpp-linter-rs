@@ -1182,6 +1182,21 @@ pub fn run_clang_tidy(
         return Ok((logs, TidyFixes::default()));
     }
 
+    // Feedback only shows notes about `file` itself, so mention here that a header it
+    // includes does not compile. After such an error, clang-tidy misses findings in
+    // `file` or reports false ones.
+    if let Some(error) = notes.iter().find(|note| {
+        note.diagnostic == "clang-diagnostic-error" && Path::new(&note.filename) != file.name
+    }) {
+        logs.push((
+            log::Level::Warn,
+            format!(
+                "clang-tidy could not compile {file_name}, so its findings may be wrong or missing:\n{}:{}:{}: error: {}",
+                error.filename, error.line, error.cols, error.rationale
+            ),
+        ));
+    }
+
     let fixes = parse_exported_fixes(run.fixes.as_deref(), &fixes_path)?;
     // A missing file (eg. a header that is not generated yet) is not in the list of
     // opened headers, so these results could not be checked later.

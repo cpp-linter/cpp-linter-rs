@@ -1117,6 +1117,42 @@ fn tidy_with_matching_database() {
     assert_eq!(advice.notes.len(), 1);
 }
 
+/// An error in a header is not a finding about the file that includes it,
+/// but it makes that file's findings unreliable, so it must be mentioned.
+#[test]
+fn tidy_warns_about_error_in_header() {
+    let (tmp_workspace, mut clang_params) = workspace_with_database("[]");
+    clang_params.database = None;
+    clang_params.tidy_checks = "-*,modernize-use-trailing-return-type".to_string();
+    let root = tmp_workspace.path();
+    fs::write(root.join("demo.hpp"), "#include <no_such_header.h>\n").unwrap();
+    fs::write(root.join("demo.cpp"), "#include \"demo.hpp\"\nint a;\n").unwrap();
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    let (logs, _) = run_clang_tidy(&mut file, &clang_params).unwrap();
+    assert!(!file.tidy_advice.as_ref().unwrap().failed);
+    let warnings: Vec<_> = logs
+        .iter()
+        .filter(|(level, _)| *level == log::Level::Warn)
+        .map(|(_, msg)| msg.as_str())
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            "clang-tidy could not compile demo.cpp, so its findings may be wrong or missing:\n\
+            demo.hpp:1:10: error: 'no_such_header.h' file not found"
+        ]
+    );
+
+    // an error in the file itself is a finding, so it needs no warning
+    fs::write(root.join("demo.cpp"), "#include <no_such_header.h>\n").unwrap();
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    let (logs, _) = run_clang_tidy(&mut file, &clang_params).unwrap();
+    assert_eq!(file.tidy_advice.as_ref().unwrap().notes.len(), 1);
+    assert!(logs.iter().all(|(level, _)| *level != log::Level::Warn));
+}
+
 /// A diagnostic of `name` at `offset` that inserts each `(offset, text)` of `fixes`.
 fn insert_diag(name: &str, message: &str, offset: usize, fixes: &[(usize, &str)]) -> String {
     let mut yml = format!(
