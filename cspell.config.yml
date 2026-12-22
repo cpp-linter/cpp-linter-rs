@@ -42,6 +42,7 @@ words:
   - eprecated
   - esac
   - Falsey
+  - filelock
   - flate
   - fontawesome
   - forgejo
@@ -149,6 +150,7 @@ words:
   - vararg
   - vcpkg
   - venv
+  - wcmatch
   - Weffc
   - Werror
   - winget
