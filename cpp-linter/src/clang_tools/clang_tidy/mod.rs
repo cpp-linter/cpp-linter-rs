@@ -359,6 +359,23 @@ fn parse_tidy_output(
     Ok(result)
 }
 
+/// Get the units of `file` from the compilation database, if it has any.
+///
+/// Relative paths in clang-tidy's output belong to the build directory of these units.
+/// Other units can have a file of the same name in their own build directory.
+fn units_of_file(file: &Path, clang_params: &ClangParams) -> Option<Vec<CompilationUnit>> {
+    let repo_root = std::path::absolute(&clang_params.repo_root).ok()?;
+    let target = normalize_path(&repo_root.join(file));
+    let units: Vec<_> = clang_params
+        .database_json
+        .iter()
+        .flatten()
+        .filter(|unit| normalize_path(&Path::new(&unit.directory).join(&unit.file)) == target)
+        .cloned()
+        .collect();
+    (!units.is_empty()).then_some(units)
+}
+
 /// Get a total count of clang-tidy advice from the given list of [FileObj]s.
 pub fn tally_tidy_advice(files: &[Arc<Mutex<FileObj>>]) -> Result<u64, String> {
     let mut total = 0;
@@ -1169,11 +1186,13 @@ pub fn run_clang_tidy(
         ));
     }
 
-    let mut notes = parse_tidy_output(
-        &run.stdout,
-        &clang_params.database_json,
-        &clang_params.repo_root,
-    )?;
+    let own_units = units_of_file(&file.name, clang_params);
+    let database_json = if own_units.is_some() {
+        &own_units
+    } else {
+        &clang_params.database_json
+    };
+    let mut notes = parse_tidy_output(&run.stdout, database_json, &clang_params.repo_root)?;
     if let Some(reason) = tidy_failure(run.success, &run.stderr, &notes) {
         logs.push((
             log::Level::Warn,

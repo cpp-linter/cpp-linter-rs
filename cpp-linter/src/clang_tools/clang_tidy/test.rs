@@ -1183,6 +1183,43 @@ fn tidy_names_header_from_relative_database() {
     );
 }
 
+/// The same relative header path can exist in more than one build directory.
+/// Only the directory of the analyzed file is the right one.
+#[test]
+fn tidy_names_header_from_own_build_directory() {
+    let (tmp_workspace, mut clang_params) = workspace_with_database("[]");
+    let root = tmp_workspace.path();
+    let units = ["a", "b"].map(|name| {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("demo.hpp"), "#include <no_such_header.h>\n").unwrap();
+        fs::write(dir.join("demo.cpp"), "#include \"demo.hpp\"\nint a;\n").unwrap();
+        serde_json::json!({
+            "directory": dir,
+            "command": "c++ -c demo.cpp",
+            "file": "demo.cpp",
+        })
+    });
+    let units = serde_json::json!(units);
+    let database = clang_params.database.as_ref().unwrap();
+    fs::write(database.join("compile_commands.json"), units.to_string()).unwrap();
+    clang_params.database_json = Some(serde_json::from_value(units).unwrap());
+    clang_params.tidy_checks = "-*,modernize-use-trailing-return-type".to_string();
+    for name in ["a", "b"] {
+        let file = Mutex::new(FileObj::new(PathBuf::from(format!("{name}/demo.cpp"))));
+        let mut file = file.lock().unwrap();
+        let (logs, _) = run_clang_tidy(&mut file, &clang_params).unwrap();
+        let (_, warning) = logs
+            .iter()
+            .find(|(level, _)| *level == log::Level::Warn)
+            .unwrap();
+        assert!(
+            warning.contains(&format!("\n{name}/demo.hpp:1:10: error:")),
+            "unexpected path: {warning}"
+        );
+    }
+}
+
 /// A diagnostic of `name` at `offset` that inserts each `(offset, text)` of `fixes`.
 fn insert_diag(name: &str, message: &str, offset: usize, fixes: &[(usize, &str)]) -> String {
     let mut yml = format!(
