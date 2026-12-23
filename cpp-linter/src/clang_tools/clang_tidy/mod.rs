@@ -310,10 +310,16 @@ fn parse_tidy_output(
                         }
                     }
                     if !found_unit {
-                        // file was not a named unit in the database;
-                        // try to normalize path as if relative to working directory.
-                        // NOTE: This shouldn't happen with a properly formed JSON database
-                        filename = normalize_path(&PathBuf::from_iter([repo_root, &filename]));
+                        // file was not a named unit in the database (eg. a header);
+                        // clang-tidy reports it relative to the unit's directory if the
+                        // unit's own path is relative (eg. in a database from Meson).
+                        // Otherwise, assume the path is relative to working directory.
+                        let base = db_json
+                            .iter()
+                            .map(|unit| Path::new(&unit.directory))
+                            .find(|dir| dir.join(&filename).exists())
+                            .unwrap_or(repo_root);
+                        filename = normalize_path(&base.join(&filename));
                     }
                 } else {
                     // still need to normalize the relative path despite missing database info.

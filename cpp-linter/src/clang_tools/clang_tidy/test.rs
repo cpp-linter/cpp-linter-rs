@@ -1153,6 +1153,36 @@ fn tidy_warns_about_error_in_header() {
     assert!(logs.iter().all(|(level, _)| *level != log::Level::Warn));
 }
 
+/// clang-tidy reports a header relative to the build directory when the compilation
+/// database has relative paths (eg. from Meson).
+#[test]
+fn tidy_names_header_from_relative_database() {
+    let (tmp_workspace, mut clang_params) = workspace_with_database("[]");
+    let root = tmp_workspace.path();
+    let build = clang_params.database.clone().unwrap();
+    let units = serde_json::json!([{
+        "directory": build,
+        "command": "c++ -c ../demo.cpp",
+        "file": "../demo.cpp",
+    }]);
+    fs::write(build.join("compile_commands.json"), units.to_string()).unwrap();
+    clang_params.database_json = Some(serde_json::from_value(units).unwrap());
+    clang_params.tidy_checks = "-*,modernize-use-trailing-return-type".to_string();
+    fs::write(root.join("demo.hpp"), "#include <no_such_header.h>\n").unwrap();
+    fs::write(root.join("demo.cpp"), "#include \"demo.hpp\"\nint a;\n").unwrap();
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    let (logs, _) = run_clang_tidy(&mut file, &clang_params).unwrap();
+    let (_, warning) = logs
+        .iter()
+        .find(|(level, _)| *level == log::Level::Warn)
+        .unwrap();
+    assert!(
+        warning.contains("\ndemo.hpp:1:10: error:"),
+        "unexpected path: {warning}"
+    );
+}
+
 /// A diagnostic of `name` at `offset` that inserts each `(offset, text)` of `fixes`.
 fn insert_diag(name: &str, message: &str, offset: usize, fixes: &[(usize, &str)]) -> String {
     let mut yml = format!(
