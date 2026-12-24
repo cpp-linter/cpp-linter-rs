@@ -1117,6 +1117,58 @@ fn tidy_with_matching_database() {
     assert_eq!(advice.notes.len(), 1);
 }
 
+/// Check a file that `bugprone-integer-division` and `modernize-use-trailing-return-type`
+/// have a finding for, with a blank `--tidy-checks`.
+///
+/// Returns the names of the checks with findings and the log of the clang-tidy command.
+fn tidy_without_checks(config: Option<&str>) -> (Vec<String>, String) {
+    let (tmp_workspace, mut clang_params) = workspace_with_database("[]");
+    clang_params.database = None;
+    clang_params.tidy_checks = String::new();
+    let root = tmp_workspace.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/demo.cpp"),
+        "double half(int a) { return a / 2; }\n",
+    )
+    .unwrap();
+    if let Some(config) = config {
+        fs::write(root.join(".clang-tidy"), config).unwrap();
+    }
+    let file = Mutex::new(FileObj::new(PathBuf::from("src/demo.cpp")));
+    let mut file = file.lock().unwrap();
+    let (logs, _) = run_clang_tidy(&mut file, &clang_params).unwrap();
+    let advice = file.tidy_advice.as_ref().unwrap();
+    assert!(!advice.failed);
+    let checks = advice
+        .notes
+        .iter()
+        .map(|note| note.diagnostic.clone())
+        .collect();
+    let command = logs
+        .into_iter()
+        .find_map(|(_, msg)| msg.starts_with("Running ").then_some(msg))
+        .unwrap();
+    (checks, command)
+}
+
+/// Without a `.clang-tidy` file, the recommended checks are used.
+#[test]
+fn tidy_uses_recommended_checks() {
+    let (checks, command) = tidy_without_checks(None);
+    assert_eq!(checks, ["bugprone-integer-division"]);
+    assert!(command.contains(" --config=<recommended checks> "));
+}
+
+/// A `.clang-tidy` file replaces the recommended checks, also from a parent folder.
+#[test]
+fn tidy_config_replaces_recommended_checks() {
+    let (checks, command) =
+        tidy_without_checks(Some("Checks: '-*,modernize-use-trailing-return-type'\n"));
+    assert_eq!(checks, ["modernize-use-trailing-return-type"]);
+    assert!(!command.contains("--config"));
+}
+
 /// An error in a header is not a finding about the file that includes it,
 /// but it makes that file's findings unreliable, so it must be mentioned.
 #[test]
