@@ -68,4 +68,5 @@ CheckOptions:
     value: false
   - key: performance-move-const-arg.CheckTriviallyCopyableMove
     value: false
-ExtraArgs: [-Wlifetime-safety-permissive]
+# clang-tidy 22 and older do not know the lifetime option. With -Werror, that is an error.
+ExtraArgs: [-Wlifetime-safety-permissive, -Wno-unknown-warning-option]

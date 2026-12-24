@@ -918,12 +918,13 @@ const RECOMMENDED_CONFIG: &str = include_str!("recommended.clang-tidy");
 
 /// Does a `.clang-tidy` file apply to `file`?
 ///
-/// Like clang-tidy, this looks in the file's folder and all of its parent folders.
+/// Like clang-tidy, this looks in the file's folder and all of its parent folders, and
+/// skips empty files.
 fn has_tidy_config(file: &Path) -> bool {
     std::path::absolute(file).is_ok_and(|path| {
-        path.ancestors()
-            .skip(1)
-            .any(|dir| dir.join(".clang-tidy").is_file())
+        path.ancestors().skip(1).any(|dir| {
+            fs::metadata(dir.join(".clang-tidy")).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+        })
     })
 }
 

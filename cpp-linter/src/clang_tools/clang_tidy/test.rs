@@ -1152,12 +1152,29 @@ fn tidy_without_checks(config: Option<&str>) -> (Vec<String>, String) {
     (checks, command)
 }
 
-/// Without a `.clang-tidy` file, the recommended checks are used.
+/// Without a `.clang-tidy` file (or with an empty one, which clang-tidy skips), the
+/// recommended checks are used.
 #[test]
 fn tidy_uses_recommended_checks() {
-    let (checks, command) = tidy_without_checks(None);
-    assert_eq!(checks, ["bugprone-integer-division"]);
-    assert!(command.contains(" --config=<recommended checks> "));
+    for config in [None, Some("")] {
+        let (checks, command) = tidy_without_checks(config);
+        assert_eq!(checks, ["bugprone-integer-division"]);
+        assert!(command.contains(" --config=<recommended checks> "));
+    }
+}
+
+/// The recommended checks set a warning option that clang-tidy 22 and older do not know.
+/// That must not fail a clean file in a project that uses `-Werror`.
+#[test]
+fn recommended_checks_allow_werror() {
+    let (_tmp_workspace, mut clang_params) = workspace_with_database("[]");
+    clang_params.database = None;
+    clang_params.tidy_checks = String::new();
+    clang_params.extra_args = vec!["-Werror=unknown-warning-option".to_string()];
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    run_clang_tidy(&mut file, &clang_params).unwrap();
+    assert!(!file.tidy_advice.as_ref().unwrap().failed);
 }
 
 /// A `.clang-tidy` file replaces the recommended checks, also from a parent folder.
