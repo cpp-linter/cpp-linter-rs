@@ -310,10 +310,16 @@ fn parse_tidy_output(
                         }
                     }
                     if !found_unit {
-                        // file was not a named unit in the database;
-                        // try to normalize path as if relative to working directory.
-                        // NOTE: This shouldn't happen with a properly formed JSON database
-                        filename = normalize_path(&PathBuf::from_iter([repo_root, &filename]));
+                        // file was not a named unit in the database (eg. a header);
+                        // clang-tidy reports it relative to the unit's directory if the
+                        // unit's own path is relative (eg. in a database from Meson).
+                        // Otherwise, assume the path is relative to working directory.
+                        let base = db_json
+                            .iter()
+                            .map(|unit| Path::new(&unit.directory))
+                            .find(|dir| dir.join(&filename).exists())
+                            .unwrap_or(repo_root);
+                        filename = normalize_path(&base.join(&filename));
                     }
                 } else {
                     // still need to normalize the relative path despite missing database info.
@@ -351,6 +357,23 @@ fn parse_tidy_output(
         result.push(note);
     }
     Ok(result)
+}
+
+/// Get the units of `file` from the compilation database, if it has any.
+///
+/// Relative paths in clang-tidy's output belong to the build directory of these units.
+/// Other units can have a file of the same name in their own build directory.
+fn units_of_file(file: &Path, clang_params: &ClangParams) -> Option<Vec<CompilationUnit>> {
+    let repo_root = std::path::absolute(&clang_params.repo_root).ok()?;
+    let target = normalize_path(&repo_root.join(file));
+    let units: Vec<_> = clang_params
+        .database_json
+        .iter()
+        .flatten()
+        .filter(|unit| normalize_path(&Path::new(&unit.directory).join(&unit.file)) == target)
+        .cloned()
+        .collect();
+    (!units.is_empty()).then_some(units)
 }
 
 /// Get a total count of clang-tidy advice from the given list of [FileObj]s.
@@ -1163,11 +1186,13 @@ pub fn run_clang_tidy(
         ));
     }
 
-    let mut notes = parse_tidy_output(
-        &run.stdout,
-        &clang_params.database_json,
-        &clang_params.repo_root,
-    )?;
+    let own_units = units_of_file(&file.name, clang_params);
+    let database_json = if own_units.is_some() {
+        &own_units
+    } else {
+        &clang_params.database_json
+    };
+    let mut notes = parse_tidy_output(&run.stdout, database_json, &clang_params.repo_root)?;
     if let Some(reason) = tidy_failure(run.success, &run.stderr, &notes) {
         logs.push((
             log::Level::Warn,
@@ -1180,6 +1205,21 @@ pub fn run_clang_tidy(
             ..Default::default()
         });
         return Ok((logs, TidyFixes::default()));
+    }
+
+    // Feedback only shows notes about `file` itself, so mention here that a header it
+    // includes does not compile. After such an error, clang-tidy misses findings in
+    // `file` or reports false ones.
+    if let Some(error) = notes.iter().find(|note| {
+        note.diagnostic == "clang-diagnostic-error" && Path::new(&note.filename) != file.name
+    }) {
+        logs.push((
+            log::Level::Warn,
+            format!(
+                "clang-tidy could not compile {file_name}, so its findings may be wrong or missing:\n{}:{}:{}: error: {}",
+                error.filename, error.line, error.cols, error.rationale
+            ),
+        ));
     }
 
     let fixes = parse_exported_fixes(run.fixes.as_deref(), &fixes_path)?;
