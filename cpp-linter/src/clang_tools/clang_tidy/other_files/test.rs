@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     clang_tools::{
-        ClangTool, analyze_files,
+        ClangTool, Logs, analyze_files,
         clang_tidy::{SkippedFix, TidyAdvice, TidyNotification, tally_tidy_advice},
     },
     cli::{ClangParams, LinesChangedOnly},
@@ -110,6 +110,17 @@ fn messages(logs: &[(log::Level, String)]) -> Vec<&str> {
     logs.iter().map(|(_, msg)| msg.as_str()).collect()
 }
 
+/// Analyze the `files`, and return the logs about each of them.
+async fn analyze(files: &[Arc<Mutex<FileObj>>], clang_params: Arc<ClangParams>) -> Vec<Logs> {
+    let mut logs = vec![Logs::new(); files.len()];
+    analyze_files(files, clang_params, |index, _, file_logs| {
+        logs[index].extend(file_logs);
+    })
+    .await
+    .unwrap();
+    logs
+}
+
 /// clang-tidy suggests a fix for the header while analyzing the source.
 /// The header is also analyzed, so the fix is applied to the header's cached copy.
 #[tokio::test]
@@ -126,7 +137,7 @@ async fn fix_analyzed_header() {
         FileObj::new(PathBuf::from("fix.cpp")),
         FileObj::new(PathBuf::from("fix.h")),
     ]);
-    let logs = analyze_files(&files, clang_params).await.unwrap();
+    let logs = analyze(&files, clang_params).await;
 
     // worktree is untouched
     assert_eq!(
@@ -188,7 +199,7 @@ async fn fix_not_analyzed_header() {
         ..Default::default()
     });
     let files = as_files(vec![FileObj::new(PathBuf::from("fix.cpp"))]);
-    let logs = analyze_files(&files, clang_params).await.unwrap();
+    let logs = analyze(&files, clang_params).await;
     assert_eq!(patched(&files[0]).unwrap(), SOURCE);
     assert!(
         messages(&logs[0]).iter().any(|msg| {
