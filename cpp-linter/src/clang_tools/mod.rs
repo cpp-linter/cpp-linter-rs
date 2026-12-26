@@ -107,12 +107,28 @@ fn analyze_format(
 /// all files, so that clang-tidy fixes for other analyzed files (eg. a header) are
 /// cached first; see [`apply_other_file_fixes()`].
 ///
-/// Returns the cached logs for each file (in the same order as `files`).
+/// The logs of a file are passed to `show_logs` as soon as a tool is done with it, so
+/// that a long run shows its progress. `show_logs` is given the index of the file (in
+/// `files`), a title, and the logs. It is not called for a file without logs (eg. if a
+/// tool is not used).
 async fn analyze_files(
     files: &[Arc<Mutex<FileObj>>],
     clang_params: Arc<ClangParams>,
-) -> Result<Vec<Logs>, ClangTaskError> {
-    let mut logs = vec![Logs::new(); files.len()];
+    mut show_logs: impl FnMut(usize, &str, Logs),
+) -> Result<(), ClangTaskError> {
+    let names = files
+        .iter()
+        .map(|file| {
+            let file = file.lock().map_err(|_| ClangCaptureError::MutexPoisoned)?;
+            Ok(file.name.to_string_lossy().to_string())
+        })
+        .collect::<Result<Vec<_>, ClangCaptureError>>()?;
+    let total = files.len();
+    let mut show_logs = |index: usize, title: &str, logs: Logs| {
+        if !logs.is_empty() {
+            show_logs(index, title, logs);
+        }
+    };
 
     if clang_params.gen_patch {
         // So that `--fix` can tell if a file changes while it is analyzed.
@@ -128,31 +144,51 @@ async fn analyze_files(
         executors.spawn(async move { (index, analyze_tidy(file, params)) });
     }
     let mut tidy_fixes = vec![];
+    let mut done = 0;
     while let Some(output) = executors.join_next().await {
         // output? acts as a fast-fail for any `spawn()` error,
         // and result? does the same for any `analyze_tidy()` error.
         // Any unresolved tasks are aborted and dropped when an error is returned here.
         let (index, result) = output?;
-        let (file_logs, fixes) = result?;
-        logs[index].extend(file_logs);
+        let (logs, fixes) = result?;
+        done += 1;
+        let title = format!(
+            "Analyzing {} with {} ({done}/{total})",
+            names[index],
+            ClangTool::ClangTidy
+        );
+        show_logs(index, &title, logs);
         if let Some(fixes) = fixes {
             tidy_fixes.push((index, fixes));
         }
     }
     // in the order of `files`, so fixes for other files are applied the same way every time
     tidy_fixes.sort_by_key(|(index, _)| *index);
-    apply_other_file_fixes(files, &tidy_fixes, &clang_params, &mut logs)?;
+    let mut fix_logs = vec![Logs::new(); total];
+    apply_other_file_fixes(files, &tidy_fixes, &clang_params, &mut fix_logs)?;
+    for (index, logs) in fix_logs.into_iter().enumerate() {
+        let title = format!("Fixes for other files from {}", names[index]);
+        show_logs(index, &title, logs);
+    }
 
     let mut executors = JoinSet::new();
     for (index, file) in files.iter().enumerate() {
         let (file, params) = (file.clone(), clang_params.clone());
         executors.spawn(async move { (index, analyze_format(file, params)) });
     }
+    let mut done = 0;
     while let Some(output) = executors.join_next().await {
         let (index, result) = output?;
-        logs[index].extend(result?);
+        let logs = result?;
+        done += 1;
+        let title = format!(
+            "Analyzing {} with {} ({done}/{total})",
+            names[index],
+            ClangTool::ClangFormat
+        );
+        show_logs(index, &title, logs);
     }
-    Ok(logs)
+    Ok(())
 }
 
 /// Warn that clang-tidy has to guess how each file is compiled when `--database`
@@ -252,20 +288,14 @@ pub async fn capture_clang_tools_output(
         }
     };
 
-    let logs = analyze_files(files, Arc::new(clang_params)).await?;
-    for (file, logs) in files.iter().zip(logs) {
-        let file_name = file
-            .lock()
-            .map_err(|_| ClangCaptureError::MutexPoisoned)?
-            .name
-            .clone();
-        let log_group_name = format!("Analyzing {}", file_name.to_string_lossy());
-        rest_api_client.start_log_group(&log_group_name);
+    analyze_files(files, Arc::new(clang_params), |_, title, logs| {
+        rest_api_client.start_log_group(title);
         for (level, msg) in logs {
             log::log!(level, "{}", msg);
         }
-        rest_api_client.end_log_group(&log_group_name);
-    }
+        rest_api_client.end_log_group(title);
+    })
+    .await?;
     check_format_failures(files)?;
     check_tidy_failures(files)?;
     Ok(clang_versions)
@@ -670,6 +700,52 @@ mod tests {
         let rest_client = RestClient::new(&PathBuf::from(".")).unwrap();
         try_init_logger();
         capture_clang_tools_output(&[], &version, clang_params, &rest_client, false).await
+    }
+
+    /// The logs of a file are shown as soon as it is analyzed, not when all files are.
+    ///
+    /// Analyzing `slow.cpp` takes until the logs of `fast.cpp` are shown (or 10 seconds).
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn show_logs_of_finished_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const FAKE_TIDY: &str = r#"#!/bin/sh
+case "$*" in *slow.cpp) ;; *) exit 0 ;; esac
+for _ in $(seq 100); do
+    [ -e shown ] && exit 0
+    sleep 0.1
+done
+touch timed-out
+"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_tidy = tmp.path().join("fake-tidy.sh");
+        fs::write(&fake_tidy, FAKE_TIDY).unwrap();
+        fs::set_permissions(&fake_tidy, fs::Permissions::from_mode(0o755)).unwrap();
+        let files = ["slow.cpp", "fast.cpp"].map(|name| {
+            fs::write(tmp.path().join(name), "int a;\n").unwrap();
+            Arc::new(Mutex::new(FileObj::new(PathBuf::from(name))))
+        });
+        let clang_params = ClangParams {
+            clang_tidy_command: Some(fake_tidy),
+            repo_root: tmp.path().to_path_buf(),
+            ..Default::default()
+        };
+        let mut titles = vec![];
+        analyze_files(&files, Arc::new(clang_params), |_, title, _| {
+            fs::write(tmp.path().join("shown"), "").unwrap();
+            titles.push(title.to_string());
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            titles,
+            [
+                "Analyzing fast.cpp with clang-tidy (1/2)",
+                "Analyzing slow.cpp with clang-tidy (2/2)",
+            ]
+        );
+        assert!(!tmp.path().join("timed-out").exists());
     }
 
     #[test]
