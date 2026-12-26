@@ -510,7 +510,8 @@ pub struct TidyOptions {
     /// - It is possible to disable clang-tidy entirely by setting this option to
     ///   `'-*'`.
     /// - It is also possible to rely solely on a .clang-tidy config file by
-    ///   specifying this option as a blank string (`''`).
+    ///   specifying this option as a blank string (`''`). Files that no .clang-tidy
+    ///   file applies to are then checked with a small set of recommended checks.
     /// - The default does not add the Clang Static Analyzer checks
     ///   (`clang-analyzer-*`) because they can make clang-tidy many times slower.
     ///   clang-tidy 22 and newer also leave them out of their own defaults.
