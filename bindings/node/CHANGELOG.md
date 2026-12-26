@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- markdownlint-disable MD024 -->
 
+## [2.0.2] - 2026-12-26
+
+### <!-- 4 --> 🛠️ Fixed
+
+- Warn when an included header does not compile by @shenxianpeng in [#674](https://github.com/cpp-linter/cpp-linter-rs/pull/674)
+- Show the logs of each file as soon as it is analyzed by @shenxianpeng in [#676](https://github.com/cpp-linter/cpp-linter-rs/pull/676)
+
+[2.0.2]: https://github.com/cpp-linter/cpp-linter-rs/compare/cpp-linter-js/v2.0.1...cpp-linter-js/v2.0.2
+
+Full commit diff: [`cpp-linter-js/v2.0.1...cpp-linter-js/v2.0.2`][2.0.2]
+
 ## [2.0.1] - 2026-12-22
 
 ### <!-- 4 --> 🛠️ Fixed
