@@ -879,7 +879,7 @@ mod tests {
             let env = TestEnv::new();
             let cached_bin_dir = env.cache.path().join("bin");
             fs::create_dir_all(&cached_bin_dir).unwrap();
-            let cached = fake_clang_tool(&cached_bin_dir, "clang-tidy-17", "17.0.6");
+            fake_clang_tool(&cached_bin_dir, "clang-tidy-17", "17.0.6");
             let requested = req("17");
             let eval = || requested.eval_tool(&ClangTool::ClangTidy, false, None, false);
             // A cached clang-tidy without resource headers is not used.
@@ -898,6 +898,8 @@ mod tests {
             let err = eval().await.unwrap_err();
             assert!(matches!(err, GetToolError::NotFound));
 
+            // The failed download was removed from the cache.
+            let cached = fake_clang_tool(&cached_bin_dir, "clang-tidy-17", "17.0.6");
             let include = env.cache.path().join("lib/clang/17/include");
             fs::create_dir_all(&include).unwrap();
             fs::write(include.join("stddef.h"), "").unwrap();
