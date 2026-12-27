@@ -22,7 +22,10 @@ pub enum RequestedVersion {
     /// A specific path to the clang tool binary.
     Path(PathBuf),
 
-    /// Whatever the system default uses (if any).
+    /// Whatever the system default uses.
+    ///
+    /// If the tool is not installed, then [`RequestedVersion::latest()`] is
+    /// downloaded (without using a system package manager).
     #[default]
     SystemDefault,
 
@@ -96,7 +99,26 @@ impl RequestedVersion {
                 }))
             }
             RequestedVersion::SystemDefault => {
-                let path = tool.get_exe_path(&Self::SystemDefault)?;
+                let path = match tool
+                    .get_exe_path(&Self::SystemDefault)
+                    .or_else(|e| find_versioned_name(tool).ok_or(e))
+                {
+                    Ok(path) => path,
+                    Err(e) => {
+                        let major = *StaticDistDownloader::get_major_version_range().end();
+                        log::info!(
+                            "No {tool} found on PATH, so cpp-linter uses its own copy of version {major}. \
+                            To keep this version after a cpp-linter update, set --version={major}."
+                        );
+                        let latest = Self::latest();
+                        let result = latest.eval_tool(tool, overwrite_symlink, directory, false);
+                        return match Box::pin(result).await {
+                            // No version was requested, so report that the tool is not installed.
+                            Err(GetToolError::NotFound) => Err(e.into()),
+                            result => result,
+                        };
+                    }
+                };
                 let version = tool.capture_version(&path)?;
                 log::info!(
                     "Found {tool} version {version} at path: {:?}",
@@ -209,6 +231,14 @@ impl RequestedVersion {
             }
         }
     }
+}
+
+/// Finds an installed `tool` that only has a supported major version in its name
+/// (eg. `clang-tidy-18`), newest first.
+fn find_versioned_name(tool: &ClangTool) -> Option<PathBuf> {
+    StaticDistDownloader::get_major_version_range()
+        .rev()
+        .find_map(|major| which::which(format!("{tool}-{major}")).ok())
 }
 
 /// Returns true if `version_req` only allows specific minor or patch releases (eg. `=18.1.8` or `=18.1`).
@@ -537,6 +567,7 @@ mod tests {
             test_utils_unix::{
                 enable_logs, fake_clang_tool, fake_exe, isolate_path, set_cache_dir,
             },
+            tool::GetClangPathError,
         };
 
         const TOOL: ClangTool = ClangTool::ClangFormat;
@@ -578,9 +609,15 @@ mod tests {
             ///
             /// If `valid` is false, then the checksum will not match the binary.
             fn seed_static_dist(&self, valid: bool) {
+                self.seed_static_dist_version("17.0.6", valid);
+            }
+
+            fn seed_static_dist_version(&self, version: &str, valid: bool) {
                 use sha2::{Digest, Sha512};
 
-                let bin = fake_clang_tool(self.out.path(), "clang-format-17", "17.0.6");
+                let major = Version::parse(version).unwrap().major;
+                let name = format!("clang-format-{major}");
+                let bin = fake_clang_tool(self.out.path(), &name, version);
                 let hash = if valid {
                     Sha512::digest(fs::read(bin).unwrap())
                         .iter()
@@ -593,12 +630,13 @@ mod tests {
                 let mut checksums = String::new();
                 for platform in ["linux", "macos"] {
                     for arch in ["amd64", "arm64"] {
-                        checksums.push_str(&format!("{hash}  clang-format-17_{platform}-{arch}\n"));
+                        checksums.push_str(&format!("{hash}  {name}_{platform}-{arch}\n"));
                     }
                 }
-                let (_, release_tag) =
-                    StaticDistDownloader::find_suitable_version(&VersionReq::parse("17").unwrap())
-                        .unwrap();
+                let (_, release_tag) = StaticDistDownloader::find_suitable_version(
+                    &VersionReq::parse(&major.to_string()).unwrap(),
+                )
+                .unwrap();
                 let sums = StaticDistDownloader::sha512_cache_path(release_tag);
                 fs::create_dir_all(sums.parent().unwrap()).unwrap();
                 fs::write(sums, checksums).unwrap();
@@ -647,6 +685,82 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_version(&exe, result, "17.0.6");
+        }
+
+        /// The newest major version that can be downloaded.
+        fn latest_major() -> u8 {
+            *StaticDistDownloader::get_major_version_range().end()
+        }
+
+        #[tokio::test]
+        async fn eval_system_default_only_versioned_name() {
+            let env = TestEnv::new();
+            fake_clang_tool(env.bin.path(), "clang-format-16", "16.0.6");
+            let exe = fake_clang_tool(env.bin.path(), "clang-format-17", "17.0.6");
+            let result = env
+                .eval(RequestedVersion::SystemDefault, false)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_version(&exe, result, "17.0.6");
+        }
+
+        #[tokio::test]
+        async fn eval_system_default_not_installed() {
+            let env = TestEnv::new();
+            env.seed_empty_pypi();
+            let version = format!("{}.1.0", latest_major());
+            env.seed_static_dist_version(&version, true);
+            let marker = env.bin.path().join("called");
+            // A package manager is never used, even if allowed.
+            fake_exe(
+                env.bin.path(),
+                "brew",
+                &format!(": > \"{}\"", marker.to_string_lossy()),
+            );
+            let result = env
+                .eval(RequestedVersion::SystemDefault, true)
+                .await
+                .unwrap()
+                .unwrap();
+            let exe = env
+                .out
+                .path()
+                .join(format!("clang-format-{}", latest_major()));
+            assert_version(&exe, result, &version);
+            assert!(!marker.exists());
+        }
+
+        #[tokio::test]
+        async fn eval_system_default_cached() {
+            let env = TestEnv::new();
+            let cached_bin_dir = env.cache.path().join("bin");
+            fs::create_dir_all(&cached_bin_dir).unwrap();
+            let version = format!("{}.1.0", latest_major());
+            let name = format!("clang-format-{}", latest_major());
+            let cached = fake_clang_tool(&cached_bin_dir, &name, &version);
+            let result = env
+                .eval(RequestedVersion::SystemDefault, false)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_version(&cached, result, &version);
+        }
+
+        /// If the download fails, the error says that the tool is not installed.
+        #[tokio::test]
+        async fn eval_system_default_download_failure() {
+            let env = TestEnv::new();
+            env.seed_empty_pypi();
+            env.seed_static_dist_version(&format!("{}.1.0", latest_major()), false);
+            let err = env
+                .eval(RequestedVersion::SystemDefault, false)
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                err,
+                GetToolError::GetClangPathError(GetClangPathError::NotFoundByName(TOOL, _))
+            ));
         }
 
         #[tokio::test]
