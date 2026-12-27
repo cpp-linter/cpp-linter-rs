@@ -16,6 +16,8 @@ pub struct CliOptions {
     ///
     /// Takes a version requirement (eg. `18` or `=18.1.8`), `latest` for
     /// the newest major version of the static binaries, or a path.
+    /// By default, the installed version is used. If none is installed,
+    /// then `latest` is downloaded.
     #[arg(
         short,
         long,

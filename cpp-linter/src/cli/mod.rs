@@ -147,7 +147,8 @@ pub struct GeneralOptions {
     ///   This version is fixed when cpp-linter is built, so it only changes
     ///   with a cpp-linter update.
     /// - A blank string (`''`) to use the platform's default
-    ///   installed version.
+    ///   installed version. If none is installed, then `latest` is
+    ///   downloaded (without using a system package manager).
     /// - A path to where the clang tools are
     ///   installed (if using a custom install location).
     ///   All paths specified here are converted to absolute.

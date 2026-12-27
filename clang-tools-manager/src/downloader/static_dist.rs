@@ -217,15 +217,6 @@ mod supported_platform {
                 super::super::chmod_file(&download_path, None)?;
                 Ok::<(), StaticDistDownloadError>(())
             };
-            let cached = download_path.exists();
-            if cached {
-                log::info!(
-                    "Using cached static binary for {tool} version {ver_str} from {:?}",
-                    download_path.to_string_lossy()
-                );
-            } else {
-                download_bin().await?;
-            }
             let sha512_cache_path = Self::sha512_cache_path(release_tag);
             if sha512_cache_path.exists() {
                 log::info!(
@@ -237,6 +228,15 @@ mod supported_platform {
                 log::info!("Downloading SHA512 checksum for static binaries from {sha512_url}");
                 download(&sha512_url, &sha512_cache_path, 10).await?;
             }
+            let cached = download_path.exists();
+            if cached {
+                log::info!(
+                    "Using cached static binary for {tool} version {ver_str} from {:?}",
+                    download_path.to_string_lossy()
+                );
+            } else {
+                download_bin().await?;
+            }
             match Self::verify_sha512(&download_path, &tool_url_path, &sha512_cache_path) {
                 // The binaries are named by major version only, so the cached binary
                 // may be from an older release of the same major version.
@@ -247,10 +247,14 @@ mod supported_platform {
                         "The cached {tool} static binary is not from the {release_tag} release; downloading it again."
                     );
                     download_bin().await?;
-                    Self::verify_sha512(&download_path, &tool_url_path, &sha512_cache_path)?;
+                    Self::verify_sha512(&download_path, &tool_url_path, &sha512_cache_path)
                 }
-                result => result?,
+                result => result,
             }
+            .inspect_err(|_| {
+                // so the next run does not use it from the cache
+                let _ = fs::remove_file(&download_path);
+            })?;
             if tool.needs_resource_headers()
                 && !resource_headers::has_resource_headers(&download_path, &ver)
             {
@@ -470,6 +474,8 @@ mod supported_platform {
                 .await
                 .unwrap_err();
             assert!(matches!(err, StaticDistDownloadError::Sha512Corruption));
+            // the binary that failed the check is not left behind
+            assert!(!bin.exists());
         }
 
         /// Uses a pre-seeded cache (binary, resource headers and SHA512SUMS),

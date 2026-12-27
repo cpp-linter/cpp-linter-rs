@@ -139,8 +139,8 @@ In v2, [`-V`, `--version`][version] also accepts a version requirement (for exam
 It tries the system package manager first when allowed (on by default in CI, see
 [`--mod-sys`][mod-sys] and [`--no-mod-sys`][no-mod-sys]), then PyPI wheels, then static binaries
 built by cpp-linter. A path to an install location works as in v1. With a blank string (the
-default), v2 uses the installed tools and does not install anything, so the run fails if they are
-missing.
+default), v2 uses the installed tools. If they are missing, it uses its own copy of the `latest`
+version, which it downloads without a system package manager.
 
 Running `-V` without a value prints the cpp-linter version, like the `version` subcommand.
 
