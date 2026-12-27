@@ -1,2 +1,2 @@
-cpp-linter < 2.0
+cpp-linter < 3.0
 rich
