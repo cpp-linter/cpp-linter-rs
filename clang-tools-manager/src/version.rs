@@ -216,8 +216,15 @@ impl RequestedVersion {
                 // create a symlink
                 let bin_dir = bin.parent().ok_or(GetToolError::ExecutablePathNoParent)?;
                 let symlink_path = bin_dir.join(format!("{tool}{bin_ext}"));
-                tool.symlink_bin(&bin, &symlink_path, overwrite_symlink)
-                    .map_err(GetToolError::SymlinkError)?;
+                if let Err(e) = tool.symlink_bin(&bin, &symlink_path, overwrite_symlink) {
+                    if directory.is_some() {
+                        return Err(GetToolError::SymlinkError(e));
+                    }
+                    // The binary in the cache is used by its own path, not by the symlink.
+                    // On Windows, only administrators can create symlinks (unless
+                    // Developer Mode is on).
+                    log::warn!("Failed to create symlink for {tool} at {symlink_path:?}: {e}");
+                }
                 let version = tool.capture_version(&bin)?;
                 Ok(Some(ClangVersion { version, path: bin }))
             }
@@ -557,7 +564,7 @@ mod tests {
     /// and an isolated (pre-seeded) cache. Thus, no network access is needed.
     #[cfg(unix)]
     mod fake_tools {
-        use std::{fs, path::Path};
+        use std::{env, fs, io::Write, path::Path};
 
         use semver::{Version, VersionReq};
         use tempfile::TempDir;
@@ -745,6 +752,55 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_version(&cached, result, &version);
+        }
+
+        /// The downloaded binary is used from the cache even if its symlink cannot be created,
+        /// eg. on Windows without administrator rights.
+        #[tokio::test]
+        async fn eval_system_default_symlink_failure() {
+            let env = TestEnv::new();
+            fake_exe(env.bin.path(), "ldd", "echo \"ldd (GNU libc) glibc 2.39\"");
+            let version = format!("{}.1.0", latest_major());
+            let platform = if cfg!(target_os = "macos") {
+                "macosx_11_0_universal2".to_string()
+            } else {
+                format!("manylinux_2_17_{}", env::consts::ARCH)
+            };
+            let release = serde_json::json!({
+                "url": "https://not.used",
+                "filename": format!("clang_format-{version}-py3-none-{platform}.whl"),
+                "size": 1,
+                "digests": {},
+                "yanked": false,
+            });
+            let pypi = env.cache.path().join("pypi");
+            fs::create_dir_all(&pypi).unwrap();
+            fs::write(
+                pypi.join("clang-format_pypi.json"),
+                serde_json::json!({"releases": {&version: [release]}}).to_string(),
+            )
+            .unwrap();
+            let wheel = fs::File::create(pypi.join(format!("clang-format_{version}.whl"))).unwrap();
+            let mut zip = zip::ZipWriter::new(wheel);
+            zip.start_file(
+                "clang_format/data/bin/clang-format",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            write!(zip, "#!/bin/sh\necho \"clang-format version {version}\"\n").unwrap();
+            zip.finish().unwrap();
+            // A regular file in place of the symlink makes `symlink_bin()` fail.
+            let bin_dir = env.cache.path().join("bin");
+            fs::create_dir_all(&bin_dir).unwrap();
+            fs::write(bin_dir.join("clang-format"), "").unwrap();
+
+            let result = RequestedVersion::SystemDefault
+                .eval_tool(&TOOL, false, None, false)
+                .await
+                .unwrap()
+                .unwrap();
+            let exe = bin_dir.join(format!("clang-format-{}", latest_major()));
+            assert_version(&exe, result, &version);
         }
 
         /// If the download fails, the error says that the tool is not installed.

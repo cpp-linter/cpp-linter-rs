@@ -606,11 +606,10 @@ impl PyPiDownloader {
                     fs::create_dir_all(parent)?;
                 }
                 let file_size = NonZero::new(file.size());
-                let mut out = fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .open(extracted_bin)?;
+                // Extract to a temporary file first, so an interrupted run
+                // does not leave an incomplete binary in the cache.
+                let tmp_bin = extracted_bin.with_extension("tmp");
+                let mut out = fs::File::create(&tmp_bin)?;
                 let mut buffer = [0; EXTRACTED_CHUNK_SIZE as usize];
                 let mut total_extracted = 0;
                 let mut progress_bar = ProgressBar::new(file_size, "Extracting binary from wheel");
@@ -638,6 +637,8 @@ impl PyPiDownloader {
                     perms.set_mode(0o755);
                     out.set_permissions(perms)?;
                 }
+                drop(out); // ensure the file is closed before renaming
+                fs::rename(tmp_bin, extracted_bin)?;
                 return Ok(());
             }
         }
@@ -869,6 +870,7 @@ mod test {
         fs::write(&extracted, b"old").unwrap();
         PyPiDownloader::extract_bin(&ClangTool::ClangFormat, &wheel, &extracted).unwrap();
         assert_eq!(fs::read(&extracted).unwrap(), b"new content");
+        assert!(!extracted.with_extension("tmp").exists());
     }
 
     #[test]
