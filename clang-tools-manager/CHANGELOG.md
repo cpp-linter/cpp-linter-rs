@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- markdownlint-disable MD024 -->
 
+## [0.4.4] - 2026-12-28
+
+### <!-- 1 --> 🚀 Added
+
+- Download clang-tidy and clang-format when they are not installed by @shenxianpeng in [#679](https://github.com/cpp-linter/cpp-linter-rs/pull/679)
+
+[0.4.4]: https://github.com/cpp-linter/cpp-linter-rs/compare/clang-tools-manager/v0.4.3...clang-tools-manager/v0.4.4
+
+Full commit diff: [`clang-tools-manager/v0.4.3...clang-tools-manager/v0.4.4`][0.4.4]
+
 ## [0.4.3] - 2026-12-22
 
 ### <!-- 4 --> 🛠️ Fixed
