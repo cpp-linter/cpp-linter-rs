@@ -46,7 +46,7 @@ jobs:
           https://cpp-linter.github.io/clang-tools-static-binaries/index.json
       - run: rustup update --no-self-update
       - run: cargo build --bin cpp-linter --features bin --release
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: cpp-linter
           path: target/release/cpp-linter
@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: cpp-linter
           path: bin
@@ -89,7 +89,7 @@ jobs:
           --max-tus "$MAX_TUS"
           --results parity-results.jsonl
           --summary "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: parity-results-llvm-${{ matrix.llvm }}

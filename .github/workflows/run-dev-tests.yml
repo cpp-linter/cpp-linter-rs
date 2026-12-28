@@ -65,7 +65,7 @@ jobs:
       #   if: runner.os == 'Windows'
       #   run: vcpkg install openssl
 
-      - uses: cargo-bins/cargo-binstall@61bf47cba4e290bf1ba43faad383b29f44f7e5c6 # v1.30.0
+      - uses: cargo-bins/cargo-binstall@v1.30.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Install third-party binaries
@@ -79,7 +79,7 @@ jobs:
           python-version: 3.x
 
       - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -113,10 +113,10 @@ jobs:
         run: sudo apt-get update
 
       - name: Install nushell
-        uses: hustcer/setup-nu@1b8faed9a8ff673c8ce0beae243e0b72d0787241 # v3.30
+        uses: hustcer/setup-nu@v3.30
 
       - name: Restore build script seed
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.2
         with:
           name: ${{ needs.seed-build-script.outputs.artifact-name }}
           path: clang-tools-manager
@@ -199,7 +199,7 @@ jobs:
         run: nur test html
 
       - name: Upload coverage data
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: HTML_report-${{ runner.os }}
           path: target/llvm-cov/html
@@ -207,7 +207,7 @@ jobs:
       - name: Generate Coverage lcov report
         run: nur test lcov
 
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - uses: codecov/codecov-action@v7.1.1
         with:
           token: ${{secrets.CODECOV_TOKEN}}
           files: lcov.info

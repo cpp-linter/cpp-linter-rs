@@ -20,7 +20,7 @@ jobs:
           --output static-binaries-index.json
           https://cpp-linter.github.io/clang-tools-static-binaries/index.json
       - name: Upload static-binaries-index.json
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: static-binary-versions
           path: static-binaries-index.json
