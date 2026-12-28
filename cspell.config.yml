@@ -170,6 +170,7 @@ ignorePaths:
   - clang-tools-manager/tests/**/*.json
   - cpp-linter/tests/**/*.diff
   - cpp-linter/tests/**/.clang-tidy
+  - cpp-linter/src/clang_tools/clang_tidy/recommended.clang-tidy
   - .vscode/extensions.json
   - .yarn/releases/*
   - tidy-fix-parity/projects.toml

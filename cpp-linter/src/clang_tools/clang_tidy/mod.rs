@@ -911,6 +911,23 @@ pub(super) fn write_cache(
     Ok(cache_patch_path)
 }
 
+/// The clang-tidy configuration for files that no `.clang-tidy` file applies to.
+///
+/// Without it, clang-tidy 22 and newer have no checks to run.
+const RECOMMENDED_CONFIG: &str = include_str!("recommended.clang-tidy");
+
+/// Does a `.clang-tidy` file apply to `file`?
+///
+/// Like clang-tidy, this looks in the file's folder and all of its parent folders, and
+/// skips empty files.
+fn has_tidy_config(file: &Path) -> bool {
+    std::path::absolute(file).is_ok_and(|path| {
+        path.ancestors().skip(1).any(|dir| {
+            fs::metadata(dir.join(".clang-tidy")).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+        })
+    })
+}
+
 /// Build the clang-tidy command that analyzes the given `file`.
 ///
 /// clang-tidy exports its fixes to `fixes_path` instead of applying them.
@@ -931,6 +948,8 @@ fn build_tidy_command(
     cmd.current_dir(&clang_params.repo_root);
     if !clang_params.tidy_checks.is_empty() {
         cmd.args(["-checks", &clang_params.tidy_checks]);
+    } else if !has_tidy_config(&clang_params.repo_root.join(&file.name)) {
+        cmd.arg(format!("--config={RECOMMENDED_CONFIG}"));
     }
     if let Some(db) = &clang_params.database {
         cmd.args(["-p", &db.to_string_lossy()]);
@@ -1085,6 +1104,7 @@ fn run_tidy_command(
                 .map(|x| x.to_string_lossy())
                 .collect::<Vec<_>>()
                 .join(" ")
+                .replace(RECOMMENDED_CONFIG, "<recommended checks>")
         ),
     ));
     let output = cmd
