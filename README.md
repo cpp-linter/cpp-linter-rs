@@ -32,10 +32,10 @@ in any CI and on pull requests, where it reports as [thread comments](#thread-co
 [step summary](#step-summary), [file annotations](#annotations) and
 [pull request review](#pull-request-review) suggestions.
 
-[Website](https://cpp-linter.github.io/) ·
-[Documentation](https://cpp-linter.github.io/cpp-linter-rs/) ·
-[Get started](https://cpp-linter.github.io/getting-started/#locally-or-in-other-ci) ·
-[AI coding agents](https://cpp-linter.github.io/ai-coding-agents/) ·
+[Website](https://cpp-linter.github.io/) |
+[Documentation](https://cpp-linter.github.io/cpp-linter-rs/) |
+[Get started](https://cpp-linter.github.io/getting-started/#locally-or-in-other-ci) |
+[AI coding agents](https://cpp-linter.github.io/ai-coding-agents/) |
 [Discussions](https://github.com/orgs/cpp-linter/discussions)
 
 > [!NOTE]
