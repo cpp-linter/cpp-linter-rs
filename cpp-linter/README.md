@@ -17,6 +17,7 @@ This crate contains the library used as a backend for the
 [Get started](https://cpp-linter.github.io/getting-started/#locally-or-in-other-ci) |
 [Discussions](https://github.com/orgs/cpp-linter/discussions)
 
-See also the [CLI document hosted on GitHub][cli-doc].
+Install the `cpp-linter` command with `cargo binstall cpp-linter`, or build it with
+`cargo install cpp-linter --features bin --locked`. Its options are in the [CLI documentation][cli-doc].
 
 [cli-doc]: https://cpp-linter.github.io/cpp-linter-rs/cli/
