@@ -250,9 +250,9 @@ pub enum ClangTaskError {
     /// Error when clang-tidy did not analyze any of the files it was run on.
     ///
     /// This usually means a compilation database that was made for another checkout
-    /// (or one without any entries).
+    /// (or one without any entries), or a `.clang-tidy` file that cannot be parsed.
     #[error(
-        "clang-tidy did not analyze any of the {0} file(s) it ran on; check that the compilation database (`--database`) was generated for this checkout"
+        "clang-tidy did not analyze any of the {0} file(s) it ran on; check that the compilation database (`--database`) was generated for this checkout and that the `.clang-tidy` file is valid"
     )]
     TidyFailedOnAllFiles(usize),
 }
