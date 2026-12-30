@@ -100,6 +100,8 @@ def setup(name: str, cfg: dict, root: Path) -> None:
         ["git", "checkout", "-q", "FETCH_HEAD"],
     ):
         must(cmd, root)
+    for f in cfg.get("remove", []):
+        (root / f).unlink()
     if "configure" in cfg:
         must(cfg["configure"] + " -DCMAKE_EXPORT_COMPILE_COMMANDS=ON", root)
     else:
