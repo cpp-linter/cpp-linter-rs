@@ -218,8 +218,8 @@ pub struct TidyAdvice {
     /// Is `true` if clang-tidy did not analyze the file (see [`tidy_failure()`]).
     ///
     /// Such a file has no [`TidyAdvice::notes`], but it still counts as a failed
-    /// clang-tidy check, so an out-of-date or empty compilation database does not
-    /// pass silently.
+    /// clang-tidy check, so an out-of-date or empty compilation database (or a
+    /// `.clang-tidy` file that cannot be parsed) does not pass silently.
     pub failed: bool,
 }
 
@@ -1047,6 +1047,10 @@ fn parse_exported_fixes(
 /// when the compilation database has no entry to compile it with (for example an
 /// empty `compile_commands.json`). Either way, the file was not checked.
 ///
+/// clang-tidy also ignores a `.clang-tidy` file that it cannot parse, and then runs
+/// with other checks (or none). The file was not checked as configured, however
+/// clang-tidy exits.
+///
 /// A non-zero exit with notes is not a failure: clang-tidy also exits with an error
 /// when it reports compiler errors. Neither is "no checks enabled", which is how a
 /// `.clang-tidy` file turns clang-tidy off for some folders.
@@ -1056,19 +1060,26 @@ pub(crate) fn tidy_failure(
     notes: &[TidyNotification],
 ) -> Option<String> {
     let skipped = stderr.contains("Compile command not found.");
+    let bad_config = stderr
+        .lines()
+        .any(|line| line.starts_with("Error parsing "));
     let crashed = !success
         && notes.is_empty()
         && !stderr
             .lines()
             .any(|line| line.trim() == "Error: no checks enabled.");
-    if !skipped && !crashed {
+    if !skipped && !bad_config && !crashed {
         return None;
     }
-    // Leave out a crash's stack dump.
+    // Leave out a crash's stack dump. For a bad config, keep only what is wrong with
+    // it, so that other messages cannot push that past the line limit.
     let reason = stderr
         .lines()
         .map(str::trim_end)
         .filter(|line| !line.is_empty())
+        .filter(|line| {
+            !bad_config || line.starts_with("Error parsing ") || line.contains(".clang-tidy:")
+        })
         .take_while(|line| {
             !line.starts_with("PLEASE submit a bug report") && !line.starts_with("Stack dump:")
         })

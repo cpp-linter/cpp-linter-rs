@@ -6,6 +6,7 @@
 # that writes build/compile_commands.json.
 # `sources` lists globs for projects without CMake; those get a
 # compile_commands.json made from `command` (`{file}` is replaced).
+# `remove` lists files to delete from the checkout.
 
 [cJSON]
 url = "https://github.com/DaveGamble/cJSON"
@@ -71,6 +72,9 @@ configure = "cmake -S . -B build -DSPDLOG_BUILD_EXAMPLE=ON"
 [TheAlgorithms-C]
 url = "https://github.com/TheAlgorithms/C"
 commit = "e5dad3fa8def3726ec850ca66a7f51521f8ad393"
+# clang-tidy 18 and later cannot parse this file and ignores it,
+# and cpp-linter fails on a config file that cannot be parsed.
+remove = [".clang-tidy"]
 configure = "cmake -S . -B build"
 
 [TheAlgorithms-C-Plus-Plus]

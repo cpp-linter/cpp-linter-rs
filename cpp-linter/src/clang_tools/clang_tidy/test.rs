@@ -1006,6 +1006,27 @@ fn tidy_failure_reasons() {
     // but not a crash that only mentions those words
     let crash = "LLVM ERROR: Cannot chdir into \"/gone/no checks enabled/build\"!\n";
     assert!(tidy_failure(false, crash, &[]).is_some());
+    // clang-tidy ignores a .clang-tidy file that it cannot parse, even if it then
+    // exits successfully
+    let unparsed = "Error parsing /repo/.clang-tidy: Invalid argument\n";
+    assert_eq!(
+        tidy_failure(true, unparsed, &[dummy_note("demo.cpp", vec![])]).unwrap(),
+        "Error parsing /repo/.clang-tidy: Invalid argument"
+    );
+    // other messages are left out of the reason
+    let noisy = "Running without flags.\n\
+        /repo/.clang-tidy:2:1: error: unknown key 'NotAKey'\n\
+        NotAKey: false\n\
+        Error parsing /repo/.clang-tidy: Invalid argument\n";
+    assert_eq!(
+        tidy_failure(true, noisy, &[]).unwrap(),
+        "/repo/.clang-tidy:2:1: error: unknown key 'NotAKey'\n\
+         Error parsing /repo/.clang-tidy: Invalid argument"
+    );
+    // or ends up with no checks to run
+    let no_checks =
+        "Error parsing /repo/.clang-tidy: Invalid argument\nError: no checks enabled.\n";
+    assert!(tidy_failure(false, no_checks, &[]).is_some());
     // a normal run, with or without a summary
     assert!(tidy_failure(true, "", &[]).is_none());
     assert!(tidy_failure(true, "2 warnings generated.\n", &[]).is_none());
@@ -1050,6 +1071,27 @@ fn tidy_crash_counts_as_failed() {
     assert_eq!(*level, log::Level::Warn);
     assert!(msg.starts_with("clang-tidy did not analyze demo/demo.cpp"));
     assert!(msg.ends_with("LLVM ERROR: Cannot chdir into \"/gone/build\"!"));
+}
+
+#[cfg(unix)]
+#[test]
+fn tidy_unparsed_config_counts_as_failed() {
+    let tmp_workspace = crate::test_common::setup_tmp_workspace();
+    let tools_dir = tempfile::tempdir().unwrap();
+    // clang-tidy falls back to other checks and exits successfully
+    let fake_tidy = crate::test_common::make_fake_tool(
+        tools_dir.path(),
+        "clang-tidy",
+        r#"printf 'Error parsing /repo/.clang-tidy: Invalid argument\n' >&2; exit 0"#,
+    );
+    let clang_params = make_clang_params(tmp_workspace.path(), Some(fake_tidy));
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo/demo.cpp")));
+    let mut file = file.lock().unwrap();
+    let (logs, _) = run_clang_tidy(&mut file, &clang_params).unwrap();
+    assert!(file.tidy_advice.as_ref().unwrap().failed);
+    let (level, msg) = logs.last().unwrap();
+    assert_eq!(*level, log::Level::Warn);
+    assert!(msg.ends_with("Error parsing /repo/.clang-tidy: Invalid argument"));
 }
 
 /// Make a workspace with `demo.cpp` and a compilation database (`build/compile_commands.json`).
