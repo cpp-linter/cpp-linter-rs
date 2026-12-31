@@ -175,6 +175,28 @@ pub fn run_clang_format(
             source: e,
         }
     })?;
+    // clang-format 18+ exits successfully without output for ignored files.
+    // Only whitespace can legitimately format to nothing. In that case ask for
+    // replacements: ignored files produce no XML either.
+    if output.stdout.is_empty() && !original_contents.is_empty() {
+        let formatted_whitespace = original_contents.trim_ascii().is_empty()
+            && cmd
+                .arg("--output-replacements-xml")
+                .output()
+                .is_ok_and(|xml| xml.status.success() && !xml.stdout.is_empty());
+        if !formatted_whitespace {
+            // Leave any cached clang-tidy fixes intact.
+            logs.push((
+                Level::Info,
+                format!(
+                    "Skipping format checks for {file_name}: clang-format produced no output \
+                     (possibly excluded by .clang-format-ignore)"
+                ),
+            ));
+            return Ok(logs);
+        }
+    }
+
     let format_contents = DiffContents::new(&original_contents, &output.stdout);
     let (diff, _) = format_contents.make_patch();
     let format_advice = FormatAdvice {
@@ -513,6 +535,63 @@ mod tests {
             assert!(file.patched_path.as_ref().unwrap().is_file());
         }
 
+        #[test]
+        fn skipped_file_has_no_format_patch() {
+            let tmp_workspace = setup_tmp_workspace();
+            let tools_dir = tempfile::tempdir().unwrap();
+            let fake_format = make_fake_tool(tools_dir.path(), "clang-format", "");
+            let mut clang_params = make_clang_params(tmp_workspace.path(), fake_format);
+            clang_params.gen_patch = true;
+            let file = Mutex::new(FileObj::new(PathBuf::from("demo/demo.cpp")));
+            let mut file = file.lock().unwrap();
+            let logs = run_clang_format(&mut file, &clang_params).unwrap();
+            assert!(file.format_advice.is_none());
+            assert!(file.patched_path.is_none());
+            assert!(
+                logs.iter()
+                    .any(|(_, msg)| msg.contains(".clang-format-ignore"))
+            );
+        }
+
+        #[test]
+        fn whitespace_only_file_can_be_formatted_to_empty() {
+            let tmp_workspace = setup_tmp_workspace();
+            fs::write(tmp_workspace.path().join("spaces.cpp"), "    ").unwrap();
+            let tools_dir = tempfile::tempdir().unwrap();
+            let fake_format = make_fake_tool(
+                tools_dir.path(),
+                "clang-format",
+                r#"case "$*" in
+                    *--output-replacements-xml*)
+                        echo '<replacements><replacement offset="0" length="4"></replacement></replacements>' ;;
+                esac"#,
+            );
+            let mut clang_params = make_clang_params(tmp_workspace.path(), fake_format);
+            clang_params.gen_patch = true;
+            let file = Mutex::new(FileObj::new(PathBuf::from("spaces.cpp")));
+            let mut file = file.lock().unwrap();
+            run_clang_format(&mut file, &clang_params).unwrap();
+            assert!(file.format_advice.as_ref().unwrap().is_concern());
+            assert!(
+                fs::read(file.patched_path.as_ref().unwrap())
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        #[test]
+        fn empty_file_is_not_skipped() {
+            let tmp_workspace = setup_tmp_workspace();
+            let tools_dir = tempfile::tempdir().unwrap();
+            let fake_format = make_fake_tool(tools_dir.path(), "clang-format", "");
+            let clang_params = make_clang_params(tmp_workspace.path(), fake_format);
+            fs::write(tmp_workspace.path().join("empty.cpp"), "").unwrap();
+            let file = Mutex::new(FileObj::new(PathBuf::from("empty.cpp")));
+            let mut file = file.lock().unwrap();
+            run_clang_format(&mut file, &clang_params).unwrap();
+            assert!(!file.format_advice.as_ref().unwrap().is_concern());
+        }
+
         // A clang-format that exits non-zero (eg. a bad `--style` or an unsupported
         // `.clang-format` key) must not be treated as "the whole file should become
         // empty". Instead the file is skipped with no format advice and a warning.
@@ -581,7 +660,7 @@ mod tests {
 
             let tmp_workspace = setup_tmp_workspace();
             let tools_dir = tempfile::tempdir().unwrap();
-            let fake_format = make_fake_tool(tools_dir.path(), "clang-format", "");
+            let fake_format = make_fake_tool(tools_dir.path(), "clang-format", "echo formatted");
             let mut clang_params = make_clang_params(tmp_workspace.path(), fake_format);
             clang_params.lines_changed_only = LinesChangedOnly::Diff;
             // the patched path exists, but it is a directory
@@ -600,7 +679,11 @@ mod tests {
             let tmp_workspace = setup_tmp_workspace();
             let tools_dir = tempfile::tempdir().unwrap();
             // the tool removes itself, so it cannot be invoked a second time
-            let fake_format = make_fake_tool(tools_dir.path(), "clang-format", r#"rm -f "$0""#);
+            let fake_format = make_fake_tool(
+                tools_dir.path(),
+                "clang-format",
+                r#"echo formatted; rm -f "$0""#,
+            );
             let clang_params = make_clang_params(tmp_workspace.path(), fake_format);
             let patched_path = clang_params.get_cache_path().join("demo/demo.cpp");
             fs::create_dir_all(patched_path.parent().unwrap()).unwrap();
@@ -616,7 +699,7 @@ mod tests {
         fn cache_not_writable() {
             let tmp_workspace = setup_tmp_workspace();
             let tools_dir = tempfile::tempdir().unwrap();
-            let fake_format = make_fake_tool(tools_dir.path(), "clang-format", "");
+            let fake_format = make_fake_tool(tools_dir.path(), "clang-format", "echo formatted");
             let mut clang_params = make_clang_params(tmp_workspace.path(), fake_format);
             clang_params.gen_patch = true;
             // a directory where the patched file should be cached
