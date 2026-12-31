@@ -62,10 +62,9 @@ fn find(repo_root: &Path) -> Option<PathBuf> {
 
 /// The folders in `dir` whose names do not start with a `.`
 fn visible_folders(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return vec![];
-    };
-    entries
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
         .flatten()
         .filter(|entry| !entry.file_name().as_encoded_bytes().starts_with(b"."))
         .map(|entry| entry.path())
@@ -212,6 +211,8 @@ mod test {
         assert!(find_or_make(root).is_none());
     }
 
+    // CMake's default generator on Windows (Visual Studio) does not write a database.
+    #[cfg(not(windows))]
     #[test]
     fn cmake_makes_database() {
         try_init_logger();
@@ -224,12 +225,10 @@ mod test {
             "cmake_minimum_required(VERSION 3.10)\nproject(demo CXX)\nadd_library(demo a.cpp)\n",
         )
         .unwrap();
-        let made = find_or_make(&root);
-        if cfg!(windows) {
-            // CMake's default generator on Windows (Visual Studio) does not write a database.
-            return;
-        }
-        assert_eq!(made.unwrap(), root.join(".cpp-linter-cache/db"));
+        assert_eq!(
+            find_or_make(&root).unwrap(),
+            root.join(".cpp-linter-cache/db")
+        );
         // It is made again on the next run, not found.
         assert!(find(&root).is_none());
         // A project without a compiled language gets no database entries.
