@@ -1,7 +1,7 @@
 # cpp-linter
 <!-- start -->
-The node.js binding for the [cpp-linter-rs][this] rust project
-(built using [napi-rs](https://napi.rs) and [yarn](https://yarnpkg.com)).
+Checks the C and C++ lines you changed with clang-format and clang-tidy: on your machine,
+in any CI and on pull requests.
 
 [Website](https://cpp-linter.github.io/) |
 [Documentation](https://cpp-linter.github.io/cpp-linter-rs/) |
@@ -12,11 +12,15 @@ The node.js binding for the [cpp-linter-rs][this] rust project
 
 ## Quick start
 
-Install with `npm`:
-
 ```text
 npm -g install @cpp-linter/cpp-linter
+cpp-linter --style=file --tidy-checks='' --database=build --strict
 ```
+
+It checks the lines `git diff` shows, with your `.clang-format` and `.clang-tidy`, and downloads
+clang-format and clang-tidy when they are not installed. `--database` is the folder that holds
+your `compile_commands.json`. `--strict` exits 1 when a check fails, and `--fix` writes the fixes
+into the files.
 
 ## Usage
 
@@ -27,6 +31,9 @@ For the description of supported Command Line Interface options, see
 [the CLI documentation](https://cpp-linter.github.io/cpp-linter-rs/cli/).
 
 ## Development
+
+This package is the Node.js binding for the [cpp-linter-rs][this] Rust project, built with
+[napi-rs](https://napi.rs) and [yarn](https://yarnpkg.com).
 
 After the native module is built using [`yarn build:debug`](#yarn-builddebug), you can
 invoke the executable script as a normal CLI app:

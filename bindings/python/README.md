@@ -1,7 +1,7 @@
 # cpp-linter
 <!-- start -->
-The python binding for the [cpp-linter-rs][this] rust project
-(built using [pyo3](https://pyo3.rs) and [maturin]).
+Checks the C and C++ lines you changed with clang-format and clang-tidy: on your machine,
+in any CI and on pull requests.
 
 [Website](https://cpp-linter.github.io/) |
 [Documentation](https://cpp-linter.github.io/cpp-linter-rs/) |
@@ -15,7 +15,13 @@ The python binding for the [cpp-linter-rs][this] rust project
 
 ```text
 pip install cpp-linter
+cpp-linter --style=file --tidy-checks='' --database=build --strict
 ```
+
+It checks the lines `git diff` shows, with your `.clang-format` and `.clang-tidy`, and downloads
+clang-format and clang-tidy when they are not installed. `--database` is the folder that holds
+your `compile_commands.json`. `--strict` exits 1 when a check fails, and `--fix` writes the fixes
+into the files.
 
 `pip install "cpp-linter<2"` keeps the
 [Python cpp-linter (v1.x)](https://github.com/cpp-linter/cpp-linter), which gets bug fixes only.
@@ -30,7 +36,8 @@ For the description of supported Command Line Interface options, see
 
 ## Development
 
-Build the binding with [maturin] (from repository root folder):
+This package is the Python binding for the [cpp-linter-rs][this] Rust project, built with
+[pyo3](https://pyo3.rs) and [maturin]. Build it from the repository root folder:
 
 ```text
 maturin dev

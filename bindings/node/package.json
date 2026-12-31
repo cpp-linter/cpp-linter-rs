@@ -41,7 +41,7 @@
     "test": "ava"
   },
   "packageManager": "yarn@4.12.0",
-  "description": "Node.js binding for the cpp-linter Rust source.",
+  "description": "Check the C and C++ lines you changed with clang-format and clang-tidy, locally and in any CI.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/cpp-linter/cpp-linter-rs.git"
