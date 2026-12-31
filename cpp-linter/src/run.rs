@@ -22,7 +22,7 @@ use log::{LevelFilter, set_max_level};
 
 // project specific modules/crates
 use crate::{
-    clang_tools::capture_clang_tools_output,
+    clang_tools::{capture_clang_tools_output, clang_tidy::database},
     cli::{ClangParams, Cli, CliCommand, FeedbackInput, LinesChangedOnly, ignore_patterns},
     common_fs::{FileObj, mk_path_abs},
     rest_client::RestClient,
@@ -243,23 +243,31 @@ pub async fn run_main(args: Vec<String>) -> Result<()> {
     }
     rest_api_client.end_log_group("Get list of specified source files");
 
-    let clang_params = ClangParams::from(&cli);
     // mkdir -p .cpp-linter-cache/
-    let cache_dir = clang_params.repo_root.join(ClangParams::CACHE_DIR);
+    let cache_dir = cli.source_options.repo_root.join(ClangParams::CACHE_DIR);
     std::fs::create_dir_all(&cache_dir)
         .with_context(|| "Failed to create a local cache directory.")?;
-    let user_inputs = FeedbackInput::from(&cli);
-    // delete old patch file
-    if user_inputs.patch_path.exists() {
-        std::fs::remove_file(&user_inputs.patch_path)
-            .with_context(|| "Failed to remove old patch file from previous runs.")?;
-    }
     // add gitignore file in project cache dir
     std::fs::write(
         cache_dir.join(".gitignore"),
         "# Automatically created by cpp-linter\n*\n",
     )
     .with_context(|| "Failed to write .cpp-linter-cache/.gitignore file")?;
+    if cli.tidy_options.database.is_none()
+        && cli.tidy_options.auto_database
+        && cli.tidy_options.tidy_checks != "-*"
+        && !arc_files.is_empty()
+        && rest_api_client.client_kind() == "local"
+    {
+        cli.tidy_options.database = database::find_or_make(&cli.source_options.repo_root);
+    }
+    let clang_params = ClangParams::from(&cli);
+    let user_inputs = FeedbackInput::from(&cli);
+    // delete old patch file
+    if user_inputs.patch_path.exists() {
+        std::fs::remove_file(&user_inputs.patch_path)
+            .with_context(|| "Failed to remove old patch file from previous runs.")?;
+    }
     let clang_versions = capture_clang_tools_output(
         &arc_files,
         &cli.general_options.version,
@@ -357,6 +365,51 @@ pub(crate) mod test {
         .await
         .unwrap();
         drop(tmp_gh_out);
+    }
+
+    // A local run uses the compilation database in the repo, unless `--auto-database=false`.
+    #[tokio::test]
+    async fn auto_database() {
+        unsafe {
+            // a local run
+            env::remove_var("GITHUB_ACTIONS");
+        }
+        let tmp_workspace = tempfile::TempDir::new().unwrap();
+        let root = tmp_workspace.path();
+        for dir in ["src", "include", "build"] {
+            std::fs::create_dir(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("include/twice.h"), "int twice(int value);\n").unwrap();
+        std::fs::write(
+            root.join("src/twice.cpp"),
+            "#include \"twice.h\"\n\nint twice(int value) { return value * 2; }\n",
+        )
+        .unwrap();
+        let database = serde_json::json!([{
+            "directory": root,
+            "file": "src/twice.cpp",
+            "command": "c++ -I include -c src/twice.cpp",
+        }]);
+        std::fs::write(
+            root.join("build/compile_commands.json"),
+            database.to_string(),
+        )
+        .unwrap();
+        let args = |auto_database: &str| {
+            vec![
+                "cpp-linter".to_string(),
+                "-l=false".to_string(),
+                "--strict".to_string(),
+                "--style=".to_string(),
+                "--tidy-checks=-*,bugprone-use-after-move".to_string(),
+                "--repo-root".to_string(),
+                root.to_str().unwrap().to_string(),
+                format!("--auto-database={auto_database}"),
+            ]
+        };
+        run_main(args("true")).await.unwrap();
+        // Without the database, clang-tidy does not find the included header.
+        run_main(args("false")).await.unwrap_err();
     }
 
     // The patch is written to `--gen-patch-path`, and a stale patch there is replaced.
