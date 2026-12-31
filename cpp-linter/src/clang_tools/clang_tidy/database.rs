@@ -98,7 +98,9 @@ fn is_usable(repo_root: &Path, dir: &Path) -> bool {
             units.iter().any(|unit| {
                 // clang-tidy runs in the repo root, so a relative folder is relative to it.
                 let made_in = repo_root.join(&unit.directory);
-                made_in.is_dir()
+                // clang-tidy finds an entry by the absolute path of its file as written.
+                Path::new(&unit.directory).join(&unit.file).is_absolute()
+                    && made_in.is_dir()
                     && made_in
                         .join(&unit.file)
                         .canonicalize()
@@ -119,14 +121,24 @@ fn make_with_cmake(repo_root: &Path) -> Option<PathBuf> {
     // CMake leaves the last database as it is when the project no longer has entries.
     let _ = fs::remove_file(build.join(DB_NAME));
     let start = Instant::now();
-    let output = Command::new("cmake")
-        .arg("-S")
-        .arg(repo_root)
-        .arg("-B")
-        .arg(&build)
-        .arg("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
-        .stdin(Stdio::null())
-        .output();
+    let cmake = || {
+        Command::new("cmake")
+            .arg("-S")
+            .arg(repo_root)
+            .arg("-B")
+            .arg(&build)
+            .arg("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
+            .stdin(Stdio::null())
+            .output()
+    };
+    let mut output = cmake();
+    // CMake refuses the cache of a checkout that was moved or copied, so start again.
+    if output.as_ref().is_ok_and(|output| {
+        String::from_utf8_lossy(&output.stderr).contains("CMakeCache.txt directory")
+    }) {
+        let _ = fs::remove_dir_all(&build);
+        output = cmake();
+    }
     let reason = match output {
         Err(e) => format!("cmake did not start ({e})"),
         Ok(output) if !output.status.success() => {
@@ -193,8 +205,9 @@ mod test {
 
     /// A database with an entry for `a.cpp` in the given `dir` of `root`, which is made.
     fn db_made_in(root: &Path, dir: &str) -> String {
-        fs::create_dir_all(root.join(dir)).unwrap();
-        fs::write(root.join(dir).join("a.cpp"), "").unwrap();
+        let dir = root.join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.cpp"), "").unwrap();
         serde_json::json!([{"directory": dir, "file": "a.cpp"}]).to_string()
     }
 
@@ -213,12 +226,11 @@ mod test {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
         assert!(find(root).is_none());
-        // an absolute folder
-        let made_in = root.to_str().unwrap();
-        write_db(&root.join("build"), &db_made_in(root, made_in), 60);
+        write_db(&root.join("build"), &db_made_in(root, "."), 60);
         assert_eq!(find_or_make(root).unwrap(), root.join("build"));
         // a relative folder is relative to the repo root
-        write_db(&root.join("out/Release"), &db_made_in(root, "out"), 30);
+        let relative = serde_json::json!([{"directory": ".", "file": root.join("a.cpp")}]);
+        write_db(&root.join("out/Release"), &relative.to_string(), 30);
         assert_eq!(find(root).unwrap(), root.join("out/Release"));
         // hidden folders and deeper folders are not searched
         write_db(&root.join(".cache"), &db_made_in(root, "."), 0);
@@ -240,12 +252,15 @@ mod test {
         let gone = serde_json::json!([{"directory": "gone", "file": root.join("a.cpp")}]);
         write_db(&root.join("moved"), &gone.to_string(), 20);
         write_db(&root.join("broken"), "{", 10);
-        // for a file that is not there (eg. test data), or of another checkout
+        // a relative path, which clang-tidy does not find
         write_db(
-            &root.join("tests"),
-            r#"[{"directory": ".", "file": "b.c"}]"#,
-            5,
+            &root.join("relative"),
+            r#"[{"directory": ".", "file": "a.cpp"}]"#,
+            6,
         );
+        // for a file that is not there (eg. test data), or of another checkout
+        let missing = serde_json::json!([{"directory": root, "file": "b.c"}]);
+        write_db(&root.join("tests"), &missing.to_string(), 5);
         let other = tmp.path().join("other");
         write_db(
             &root.join("copied"),
@@ -266,7 +281,8 @@ mod test {
         try_init_logger();
         let tmp = TempDir::new().unwrap();
         // The real path, because CMake writes it in the database.
-        let root = tmp.path().canonicalize().unwrap();
+        let root = tmp.path().canonicalize().unwrap().join("repo");
+        fs::create_dir(&root).unwrap();
         fs::write(root.join("a.cpp"), "int a;\n").unwrap();
         fs::write(
             root.join("CMakeLists.txt"),
@@ -279,6 +295,14 @@ mod test {
         );
         // It is made again on the next run, not found.
         assert!(find(&root).is_none());
+        // CMake refuses the cache of a checkout that has moved, so it is cleared.
+        let moved = root.with_file_name("moved");
+        fs::rename(&root, &moved).unwrap();
+        let root = moved;
+        assert_eq!(
+            find_or_make(&root).unwrap(),
+            root.join(".cpp-linter-cache/db")
+        );
         // A project without a compiled language gets no database entries.
         fs::write(root.join("CMakeLists.txt"), "project(demo NONE)\n").unwrap();
         assert!(find_or_make(&root).is_none());
