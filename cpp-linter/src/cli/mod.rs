@@ -555,7 +555,8 @@ pub struct TidyOptions {
 
     /// Find or make a compile command database when `--database` is not given
     ///
-    /// This applies to local runs only (not to runs in GitHub or Gitea Actions),
+    /// This applies to local runs only (not to runs in GitHub Actions, GitLab CI or
+    /// Gitea Actions),
     /// and [`--database`](#-p-database) wins over it.
     ///
     /// 1. A compile_commands.json in the repository is used: the one in

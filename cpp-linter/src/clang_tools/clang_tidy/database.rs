@@ -13,6 +13,9 @@ use crate::cli::ClangParams;
 
 const DB_NAME: &str = "compile_commands.json";
 
+/// How many lines of a CMake error are shown.
+const MAX_ERROR_LINES: usize = 20;
+
 /// Returns the folder of a compilation database for the repository at `repo_root`.
 ///
 /// A database that already exists is preferred, because it was made with the
@@ -20,10 +23,6 @@ const DB_NAME: &str = "compile_commands.json";
 /// (not built) with CMake's defaults in [`ClangParams::CACHE_DIR`].
 pub fn find_or_make(repo_root: &Path) -> Option<PathBuf> {
     if let Some(found) = find(repo_root) {
-        log::info!(
-            "Using the compilation database in ./{}",
-            relative_to(repo_root, &found)
-        );
         return Some(found);
     }
     if repo_root.join("CMakeLists.txt").is_file() {
@@ -36,9 +35,6 @@ pub fn find_or_make(repo_root: &Path) -> Option<PathBuf> {
 /// the newest one in its visible folders, up to 2 levels deep (like `build/` or
 /// `build/Release/`).
 fn find(repo_root: &Path) -> Option<PathBuf> {
-    if is_usable(repo_root, repo_root) {
-        return Some(repo_root.to_path_buf());
-    }
     let mut found: Vec<(SystemTime, PathBuf)> = vec![];
     for folder in visible_folders(repo_root) {
         for dir in visible_folders(&folder).into_iter().chain([folder]) {
@@ -48,16 +44,30 @@ fn find(repo_root: &Path) -> Option<PathBuf> {
         }
     }
     found.sort();
-    found.into_iter().rev().map(|(_, dir)| dir).find(|dir| {
+    // The root first, then the newest first.
+    let mut candidates = [repo_root.to_path_buf()]
+        .into_iter()
+        .chain(found.into_iter().rev().map(|(_, dir)| dir))
+        .filter(|dir| dir.join(DB_NAME).is_file());
+    let dir = candidates.by_ref().find(|dir| {
         let usable = is_usable(repo_root, dir);
         if !usable {
             log::warn!(
-                "Not using ./{}/{DB_NAME}: it has no entries, or it was made in a folder that no longer exists.",
-                relative_to(repo_root, dir)
+                "Not using ./{}: it has no entry for a file in this repository, or it was made in a folder that no longer exists.",
+                relative_to(repo_root, &dir.join(DB_NAME))
             );
         }
         usable
-    })
+    })?;
+    let others = match candidates.count() {
+        0 => String::new(),
+        count => format!(" ({count} more found, pass --database to use another)"),
+    };
+    log::info!(
+        "Using the compilation database in ./{}{others}",
+        relative_to(repo_root, &dir)
+    );
+    Some(dir)
 }
 
 /// The folders in `dir` whose names do not start with a `.`
@@ -72,17 +82,29 @@ fn visible_folders(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Does `dir` have a database with entries, made for a folder that still exists?
+/// Does `dir` have a database with an entry for a file in this repository, made
+/// in a folder that still exists?
 ///
 /// clang-tidy does not analyze any file with an empty database, or with one from
-/// another machine or from a checkout that has moved.
+/// another machine or from a checkout that has moved. A database of another
+/// checkout (eg. in a copy of its build folder) or of other code (eg. test data)
+/// describes other files, so clang-tidy would use their options and headers.
 fn is_usable(repo_root: &Path, dir: &Path) -> bool {
     fs::read_to_string(dir.join(DB_NAME))
         .ok()
         .and_then(|text| serde_json::from_str::<Vec<CompilationUnit>>(&text).ok())
-        .and_then(|units| units.into_iter().next())
-        // clang-tidy runs in the repo root, so a relative folder is relative to it.
-        .is_some_and(|unit| repo_root.join(unit.directory).is_dir())
+        .zip(repo_root.canonicalize().ok())
+        .is_some_and(|(units, root)| {
+            units.iter().any(|unit| {
+                // clang-tidy runs in the repo root, so a relative folder is relative to it.
+                let made_in = repo_root.join(&unit.directory);
+                made_in.is_dir()
+                    && made_in
+                        .join(&unit.file)
+                        .canonicalize()
+                        .is_ok_and(|file| file.is_file() && file.starts_with(&root))
+            })
+        })
 }
 
 /// Configure the project with CMake to get a database that matches the sources.
@@ -112,10 +134,16 @@ fn make_with_cmake(repo_root: &Path) -> Option<PathBuf> {
             log::debug!("{log}");
             // CMake's error message starts at the first "CMake Error" line.
             let error = log.find("CMake Error").map_or(&*log, |at| &log[at..]);
-            format!("cmake failed.\n{}", error.trim_end())
+            let mut lines = error.trim_end().lines();
+            let shown = lines.by_ref().take(MAX_ERROR_LINES).collect::<Vec<_>>();
+            let more = match lines.count() {
+                0 => String::new(),
+                count => format!("\n... ({count} more lines, shown with --verbosity=debug)"),
+            };
+            format!("cmake failed.\n{}{more}", shown.join("\n"))
         }
         Ok(_) if !is_usable(repo_root, &build) => {
-            "CMake did not write one with entries (only its Makefile and Ninja generators do)."
+            "CMake did not write one with entries for this repository's files (only its Makefile and Ninja generators write one)."
                 .to_string()
         }
         Ok(_) => {
@@ -163,8 +191,10 @@ mod test {
             .unwrap();
     }
 
-    /// A database with an entry that was made in the given `dir`.
-    fn db_made_in(dir: &Path) -> String {
+    /// A database with an entry for `a.cpp` in the given `dir` of `root`, which is made.
+    fn db_made_in(root: &Path, dir: &str) -> String {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("a.cpp"), "").unwrap();
         serde_json::json!([{"directory": dir, "file": "a.cpp"}]).to_string()
     }
 
@@ -172,25 +202,28 @@ mod test {
     fn root_database_first() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
-        write_db(root, &db_made_in(root), 60);
-        write_db(&root.join("build"), &db_made_in(root), 0);
+        write_db(root, &db_made_in(root, "."), 60);
+        write_db(&root.join("build"), &db_made_in(root, "."), 0);
         assert_eq!(find(root).unwrap(), root);
     }
 
     #[test]
     fn newest_database_in_folders() {
+        try_init_logger();
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
         assert!(find(root).is_none());
-        write_db(&root.join("build"), &db_made_in(root), 60);
+        // an absolute folder
+        let made_in = root.to_str().unwrap();
+        write_db(&root.join("build"), &db_made_in(root, made_in), 60);
         assert_eq!(find_or_make(root).unwrap(), root.join("build"));
         // a relative folder is relative to the repo root
-        write_db(&root.join("out/Release"), &db_made_in(Path::new("out")), 30);
+        write_db(&root.join("out/Release"), &db_made_in(root, "out"), 30);
         assert_eq!(find(root).unwrap(), root.join("out/Release"));
         // hidden folders and deeper folders are not searched
-        write_db(&root.join(".cache"), &db_made_in(root), 0);
-        write_db(&root.join("build/.hidden"), &db_made_in(root), 0);
-        write_db(&root.join("a/b/c"), &db_made_in(root), 0);
+        write_db(&root.join(".cache"), &db_made_in(root, "."), 0);
+        write_db(&root.join("build/.hidden"), &db_made_in(root, "."), 0);
+        write_db(&root.join("a/b/c"), &db_made_in(root, "."), 0);
         assert_eq!(find(root).unwrap(), root.join("out/Release"));
     }
 
@@ -198,12 +231,27 @@ mod test {
     fn unusable_databases_are_skipped() {
         try_init_logger();
         let tmp = TempDir::new().unwrap();
-        let root = tmp.path();
-        write_db(&root.join("build"), &db_made_in(root), 60);
-        // newer, but empty, made in another folder, or not a database
+        let root = tmp.path().join("repo");
+        let root = root.as_path();
+        fs::create_dir(root).unwrap();
+        write_db(&root.join("build"), &db_made_in(root, "."), 60);
+        // newer, but empty, made in a folder that is gone, or not a database
         write_db(&root.join("empty"), "[]", 30);
-        write_db(&root.join("moved"), &db_made_in(&root.join("gone")), 20);
+        let gone = serde_json::json!([{"directory": "gone", "file": root.join("a.cpp")}]);
+        write_db(&root.join("moved"), &gone.to_string(), 20);
         write_db(&root.join("broken"), "{", 10);
+        // for a file that is not there (eg. test data), or of another checkout
+        write_db(
+            &root.join("tests"),
+            r#"[{"directory": ".", "file": "b.c"}]"#,
+            5,
+        );
+        let other = tmp.path().join("other");
+        write_db(
+            &root.join("copied"),
+            &db_made_in(&other, other.to_str().unwrap()),
+            4,
+        );
         assert_eq!(find(root).unwrap(), root.join("build"));
         write_db(root, "[]", 0);
         assert_eq!(find(root).unwrap(), root.join("build"));
@@ -240,11 +288,11 @@ mod test {
     fn cmake_fails() {
         try_init_logger();
         let tmp = TempDir::new().unwrap();
-        fs::write(
-            tmp.path().join("CMakeLists.txt"),
-            "message(FATAL_ERROR \"no luck\")\n",
-        )
-        .unwrap();
+        let cmake_lists = tmp.path().join("CMakeLists.txt");
+        fs::write(&cmake_lists, "message(FATAL_ERROR \"no luck\")\n").unwrap();
+        assert!(find_or_make(tmp.path()).is_none());
+        // more errors than are shown
+        fs::write(&cmake_lists, "message(SEND_ERROR \"no luck\")\n".repeat(30)).unwrap();
         assert!(find_or_make(tmp.path()).is_none());
         // cmake is not installed
         unsafe {
