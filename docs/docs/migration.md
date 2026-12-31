@@ -92,11 +92,10 @@ cpp-linter --lines-changed-only=false --files-changed-only=false --ignore=.githu
 ```
 
 The default [`--tidy-checks`][tidy-checks] no longer adds the Clang Static Analyzer checks
-(`clang-analyzer-*`), because they can make clang-tidy many times slower. clang-tidy 22 and newer
-also leave them out of their own defaults, so with those versions they only run if a `.clang-tidy`
-file or `--tidy-checks` enables them. clang-tidy 21 and older still enable them by default; add
-`-clang-analyzer-*` to `--tidy-checks` to turn them off there. To keep them with any version, add
-them back:
+(`clang-analyzer-*`), because they can make clang-tidy many times slower. They only run if a
+`.clang-tidy` file or `--tidy-checks` names them. clang-tidy 21 and older enable them by
+themselves; cpp-linter turns that off for files that no `.clang-tidy` file applies to. To keep
+them, add them back:
 
 ```shell
 cpp-linter --tidy-checks="boost-*,bugprone-*,performance-*,readability-*,portability-*,modernize-*,clang-analyzer-*,cppcoreguidelines-*"

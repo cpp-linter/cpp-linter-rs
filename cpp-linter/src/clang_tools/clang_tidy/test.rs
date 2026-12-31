@@ -1228,6 +1228,60 @@ fn tidy_config_replaces_recommended_checks() {
     assert!(!command.contains("--config"));
 }
 
+/// Check a file with a null dereference, which only the Clang Static Analyzer reports.
+///
+/// Returns the names of the checks with findings and the log of the clang-tidy command.
+fn tidy_null_dereference(tidy_checks: &str, config: Option<&str>) -> (Vec<String>, String) {
+    let (tmp_workspace, mut clang_params) = workspace_with_database("[]");
+    clang_params.database = None;
+    clang_params.tidy_checks = tidy_checks.to_string();
+    let root = tmp_workspace.path();
+    fs::write(
+        root.join("demo.cpp"),
+        "int load(int *p) {\n  if (p == nullptr) {\n    return *p;\n  }\n  return 0;\n}\n",
+    )
+    .unwrap();
+    if let Some(config) = config {
+        fs::write(root.join(".clang-tidy"), config).unwrap();
+    }
+    let file = Mutex::new(FileObj::new(PathBuf::from("demo.cpp")));
+    let mut file = file.lock().unwrap();
+    let (logs, _) = run_clang_tidy(&mut file, &clang_params).unwrap();
+    let advice = file.tidy_advice.as_ref().unwrap();
+    assert!(!advice.failed);
+    let checks = advice
+        .notes
+        .iter()
+        .map(|note| note.diagnostic.clone())
+        .collect();
+    let command = logs
+        .into_iter()
+        .find_map(|(_, msg)| msg.starts_with("Running ").then_some(msg))
+        .unwrap();
+    (checks, command)
+}
+
+/// clang-tidy 21 and older run the Clang Static Analyzer checks by default, which can
+/// take minutes for one file. They must only run when they are asked for.
+#[test]
+fn tidy_runs_analyzer_only_on_request() {
+    let (checks, command) = tidy_null_dereference("performance-*", None);
+    assert_eq!(checks, [] as [&str; 0]);
+    assert!(command.contains(" -checks -clang-analyzer-*,performance-* "));
+
+    let (checks, _) = tidy_null_dereference("performance-*,clang-analyzer-core.*", None);
+    assert_eq!(checks, ["clang-analyzer-core.NullDereference"]);
+}
+
+/// The checks of a `.clang-tidy` file stay as clang-tidy reads them.
+#[test]
+fn tidy_keeps_analyzer_checks_of_config() {
+    let config = "Checks: '-*,clang-analyzer-core.*'\n";
+    let (checks, command) = tidy_null_dereference("performance-*", Some(config));
+    assert_eq!(checks, ["clang-analyzer-core.NullDereference"]);
+    assert!(command.contains(" -checks performance-* "));
+}
+
 /// An error in a header is not a finding about the file that includes it,
 /// but it makes that file's findings unreliable, so it must be mentioned.
 #[test]
