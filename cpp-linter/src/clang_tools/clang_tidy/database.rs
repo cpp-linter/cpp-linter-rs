@@ -8,13 +8,24 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use super::CompilationUnit;
+use clang_tools_manager::utils::normalize_path;
+use serde::Deserialize;
+
 use crate::cli::ClangParams;
 
 const DB_NAME: &str = "compile_commands.json";
 
 /// How many lines of a CMake error are shown.
 const MAX_ERROR_LINES: usize = 20;
+
+/// An entry of a compilation database, with what clang-tidy needs to load it.
+#[derive(Deserialize)]
+struct Entry {
+    directory: String,
+    file: String,
+    command: Option<String>,
+    arguments: Option<Vec<String>>,
+}
 
 /// Returns the folder of a compilation database for the repository at `repo_root`.
 ///
@@ -50,14 +61,14 @@ fn find(repo_root: &Path) -> Option<PathBuf> {
         .chain(found.into_iter().rev().map(|(_, dir)| dir))
         .filter(|dir| dir.join(DB_NAME).is_file());
     let dir = candidates.by_ref().find(|dir| {
-        let usable = is_usable(repo_root, dir);
-        if !usable {
+        let unusable = why_unusable(repo_root, dir);
+        if let Some(reason) = &unusable {
             log::warn!(
-                "Not using ./{}: it has no entry for a file in this repository, or it was made in a folder that no longer exists.",
+                "Not using ./{}: {reason}.",
                 relative_to(repo_root, &dir.join(DB_NAME))
             );
         }
-        usable
+        unusable.is_none()
     })?;
     let others = match candidates.count() {
         0 => String::new(),
@@ -82,31 +93,46 @@ fn visible_folders(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Does `dir` have a database with an entry for a file in this repository, made
-/// in a folder that still exists?
+/// Returns why clang-tidy cannot use the database in `dir` for this repository,
+/// or [`None`] if it can.
 ///
-/// clang-tidy does not analyze any file with an empty database, or with one from
-/// another machine or from a checkout that has moved. A database of another
-/// checkout (eg. in a copy of its build folder) or of other code (eg. test data)
-/// describes other files, so clang-tidy would use their options and headers.
-fn is_usable(repo_root: &Path, dir: &Path) -> bool {
-    fs::read_to_string(dir.join(DB_NAME))
+/// clang-tidy loads a database only if every entry has a folder, a file and a
+/// command. It then skips a file without an entry, and it crashes on a file whose
+/// entry was made in a folder that no longer exists (eg. on another machine, or in
+/// a checkout or a build folder that has moved). A database of another checkout
+/// (eg. in a copy of its build folder) or of other code (eg. test data) describes
+/// other files, so clang-tidy would use their options and headers.
+fn why_unusable(repo_root: &Path, dir: &Path) -> Option<String> {
+    let entries = fs::read_to_string(dir.join(DB_NAME))
         .ok()
-        .and_then(|text| serde_json::from_str::<Vec<CompilationUnit>>(&text).ok())
-        .zip(repo_root.canonicalize().ok())
-        .is_some_and(|(units, root)| {
-            units.iter().any(|unit| {
-                // clang-tidy runs in the repo root, so a relative folder is relative to it.
-                let made_in = repo_root.join(&unit.directory);
-                // clang-tidy finds an entry by the absolute path of its file as written.
-                Path::new(&unit.directory).join(&unit.file).is_absolute()
-                    && made_in.is_dir()
-                    && made_in
-                        .join(&unit.file)
-                        .canonicalize()
-                        .is_ok_and(|file| file.is_file() && file.starts_with(&root))
-            })
-        })
+        .and_then(|text| serde_json::from_str::<Vec<Entry>>(&text).ok());
+    let Some((entries, root)) = entries.zip(repo_root.canonicalize().ok()) else {
+        return Some("it is not a valid compilation database".to_string());
+    };
+    let mut found = false;
+    for entry in &entries {
+        if entry.command.is_none() && entry.arguments.is_none() {
+            return Some(format!(
+                "its entry for {} has no \"command\" or \"arguments\"",
+                entry.file
+            ));
+        }
+        // clang-tidy runs in the repo root, so a relative folder is relative to it.
+        let made_in = repo_root.join(&entry.directory);
+        // An entry is for the file at its path without `..`, as clang-tidy reads it.
+        let in_repo = normalize_path(&made_in.join(&entry.file))
+            .canonicalize()
+            .is_ok_and(|file| file.is_file() && file.starts_with(&root));
+        if in_repo && !made_in.is_dir() {
+            return Some(format!(
+                "its entry for {} was made in {}, which no longer exists",
+                entry.file, entry.directory
+            ));
+        }
+        // clang-tidy finds an entry by the absolute path of its file as written.
+        found |= in_repo && Path::new(&entry.directory).join(&entry.file).is_absolute();
+    }
+    (!found).then(|| "it has no entry for a file in this repository".to_string())
 }
 
 /// Configure the project with CMake to get a database that matches the sources.
@@ -154,7 +180,7 @@ fn make_with_cmake(repo_root: &Path) -> Option<PathBuf> {
             };
             format!("cmake failed.\n{}{more}", shown.join("\n"))
         }
-        Ok(_) if !is_usable(repo_root, &build) => {
+        Ok(_) if why_unusable(repo_root, &build).is_some() => {
             "CMake did not write one with entries for this repository's files (only its Makefile and Ninja generators write one)."
                 .to_string()
         }
@@ -208,7 +234,8 @@ mod test {
         let dir = root.join(dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("a.cpp"), "").unwrap();
-        serde_json::json!([{"directory": dir, "file": "a.cpp"}]).to_string()
+        serde_json::json!([{"directory": dir, "file": "a.cpp", "command": "c++ -c a.cpp"}])
+            .to_string()
     }
 
     #[test]
@@ -229,7 +256,11 @@ mod test {
         write_db(&root.join("build"), &db_made_in(root, "."), 60);
         assert_eq!(find_or_make(root).unwrap(), root.join("build"));
         // a relative folder is relative to the repo root
-        let relative = serde_json::json!([{"directory": ".", "file": root.join("a.cpp")}]);
+        let relative = serde_json::json!([
+            {"directory": ".", "file": root.join("a.cpp"), "arguments": ["c++", "-c", "a.cpp"]},
+            // an entry for a file that is gone is not used, so its folder can be gone too
+            {"directory": "gone", "file": "old.cpp", "command": "c++ -c old.cpp"},
+        ]);
         write_db(&root.join("out/Release"), &relative.to_string(), 30);
         assert_eq!(find(root).unwrap(), root.join("out/Release"));
         // hidden folders and deeper folders are not searched
@@ -247,19 +278,35 @@ mod test {
         let root = root.as_path();
         fs::create_dir(root).unwrap();
         write_db(&root.join("build"), &db_made_in(root, "."), 60);
-        // newer, but empty, made in a folder that is gone, or not a database
+        let command = "c++ -c a.cpp";
+        // newer, but empty or not a database
         write_db(&root.join("empty"), "[]", 30);
-        let gone = serde_json::json!([{"directory": "gone", "file": root.join("a.cpp")}]);
+        write_db(&root.join("broken"), "{", 25);
+        // an entry made in a folder that is gone, next to one that clang-tidy can use
+        let a_cpp = root.join("a.cpp");
+        let usable = serde_json::json!({"directory": root, "file": &a_cpp, "command": command});
+        let gone = serde_json::json!([
+            usable,
+            {"directory": "gone", "file": &a_cpp, "command": command},
+        ]);
         write_db(&root.join("moved"), &gone.to_string(), 20);
-        write_db(&root.join("broken"), "{", 10);
+        let gone = serde_json::json!([
+            usable,
+            {"directory": root.join("gone"), "file": "../a.cpp", "command": command},
+        ]);
+        write_db(&root.join("moved-build"), &gone.to_string(), 15);
+        // an entry without a command, with which clang-tidy does not load the others
+        let no_command = serde_json::json!([usable, {"directory": root, "file": "b.c"}]);
+        write_db(&root.join("no-command"), &no_command.to_string(), 10);
         // a relative path, which clang-tidy does not find
         write_db(
             &root.join("relative"),
-            r#"[{"directory": ".", "file": "a.cpp"}]"#,
+            r#"[{"directory": ".", "file": "a.cpp", "command": "c++ -c a.cpp"}]"#,
             6,
         );
         // for a file that is not there (eg. test data), or of another checkout
-        let missing = serde_json::json!([{"directory": root, "file": "b.c"}]);
+        let missing =
+            serde_json::json!([{"directory": root, "file": "b.c", "command": "cc -c b.c"}]);
         write_db(&root.join("tests"), &missing.to_string(), 5);
         let other = tmp.path().join("other");
         write_db(
