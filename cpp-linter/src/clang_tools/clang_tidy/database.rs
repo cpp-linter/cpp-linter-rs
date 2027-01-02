@@ -8,7 +8,7 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use clang_tools_manager::utils::normalize_path;
+use clang_tools_manager::utils::{lock_path, normalize_path};
 use serde::Deserialize;
 
 use crate::cli::ClangParams;
@@ -144,8 +144,20 @@ fn make_with_cmake(repo_root: &Path) -> Option<PathBuf> {
         "No compilation database found. Making one with CMake in ./{} (pass --auto-database=false to skip this).",
         relative_to(repo_root, &build)
     );
-    // CMake leaves the last database as it is when the project no longer has entries.
-    let _ = fs::remove_file(build.join(DB_NAME));
+    // One run at a time: two CMake runs in the same folder break each other.
+    let _lock = lock_path(&build);
+    // The last database stays in place, because the clang-tidy of another run may be
+    // reading it, and CMake replaces it in one step. CMake leaves it as it is when the
+    // project no longer has entries, so its time is set back first to tell that apart.
+    let database = build.join(DB_NAME);
+    if let Ok(file) = fs::File::options().write(true).open(&database) {
+        let _ = file.set_modified(SystemTime::UNIX_EPOCH);
+    }
+    let left_as_it_was = || {
+        fs::metadata(&database)
+            .and_then(|m| m.modified())
+            .is_ok_and(|time| time == SystemTime::UNIX_EPOCH)
+    };
     let start = Instant::now();
     let cmake = || {
         Command::new("cmake")
@@ -180,7 +192,7 @@ fn make_with_cmake(repo_root: &Path) -> Option<PathBuf> {
             };
             format!("cmake failed.\n{}{more}", shown.join("\n"))
         }
-        Ok(_) if why_unusable(repo_root, &build).is_some() => {
+        Ok(_) if left_as_it_was() || why_unusable(repo_root, &build).is_some() => {
             "CMake did not write one with entries for this repository's files (only its Makefile and Ninja generators write one)."
                 .to_string()
         }
@@ -353,6 +365,26 @@ mod test {
         // A project without a compiled language gets no database entries.
         fs::write(root.join("CMakeLists.txt"), "project(demo NONE)\n").unwrap();
         assert!(find_or_make(&root).is_none());
+    }
+
+    // Runs at the same time wait for each other, and all get the database.
+    #[cfg(not(windows))]
+    #[test]
+    fn cmake_runs_at_once() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::write(root.join("a.cpp"), "int a;\n").unwrap();
+        fs::write(
+            root.join("CMakeLists.txt"),
+            "cmake_minimum_required(VERSION 3.10)\nproject(demo CXX)\nadd_library(demo a.cpp)\n",
+        )
+        .unwrap();
+        std::thread::scope(|scope| {
+            let runs = [(); 4].map(|_| scope.spawn(|| find_or_make(&root)));
+            for run in runs {
+                assert!(run.join().unwrap().is_some());
+            }
+        });
     }
 
     #[test]
