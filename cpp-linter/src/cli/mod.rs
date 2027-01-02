@@ -536,9 +536,8 @@ pub struct TidyOptions {
     ///
     /// For example, it can be a CMake build directory in which a file named
     /// compile_commands.json exists (set `CMAKE_EXPORT_COMPILE_COMMANDS` to `ON`).
-    /// When no build path is specified, a search for compile_commands.json will be
-    /// attempted through all parent paths of the first input file, and cpp-linter
-    /// warns that clang-tidy may report false "file not found" errors. See [LLVM docs about
+    /// When no build path is specified, see [`--auto-database`](#-auto-database).
+    /// See [LLVM docs about
     /// setup tooling](https://clang.llvm.org/docs/HowToSetupToolingForLLVM.html)
     /// for an example of setting up Clang Tooling on a source tree.
     #[cfg_attr(
@@ -553,6 +552,38 @@ pub struct TidyOptions {
         )
     )]
     pub database: Option<PathBuf>,
+
+    /// Find or make a compile command database when `--database` is not given
+    ///
+    /// This applies to local runs only (not to runs in GitHub Actions, GitLab CI or
+    /// Gitea Actions),
+    /// and [`--database`](#-p-database) wins over it.
+    ///
+    /// 1. A compile_commands.json in the repository is used: the one in
+    ///    [`--repo-root`](#-r-repo-root), or else the newest one in its folders,
+    ///    up to 2 levels deep (like `build/` or `build/Release/`).
+    /// 2. Without one, a project with a CMakeLists.txt in `--repo-root` is configured
+    ///    (not built) with `cmake -B .cpp-linter-cache/db -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`.
+    ///    This runs the project's CMake code with its default options.
+    /// 3. Otherwise, clang-tidy looks for a compile_commands.json in the parent folders
+    ///    of each file, and cpp-linter warns that clang-tidy may report false
+    ///    "file not found" errors.
+    #[cfg_attr(
+        feature = "bin",
+        arg(
+            env = "CPP_LINTER_AUTO_DATABASE",
+            long,
+            default_value_t = true,
+            default_missing_value = "true",
+            num_args = 0..=1,
+            action = ArgAction::Set,
+            value_parser = FalseyValueParser::new(),
+            help_heading = "Clang-tidy options",
+            value_name = "BOOL",
+            verbatim_doc_comment,
+        )
+    )]
+    pub auto_database: bool,
 
     /// An extra compiler argument for clang-tidy.
     ///
@@ -1057,6 +1088,13 @@ mod test {
         ]);
         let extra_args = convert_extra_arg_val(&args.tidy_options.extra_arg);
         assert_eq!(extra_args, ["-std=c++17", "-Wall"]);
+    }
+
+    #[test]
+    fn auto_database() {
+        assert!(Cli::parse_from(["cpp-linter"]).tidy_options.auto_database);
+        let cli = Cli::parse_from(["cpp-linter", "--auto-database=false"]);
+        assert!(!cli.tidy_options.auto_database);
     }
 
     #[test]

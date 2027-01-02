@@ -45,6 +45,8 @@ inputs:
     minimum-version: '1.4.3'
   database:
     minimum-version: '1.4.0'
+  auto-database:
+    minimum-version: '2.2.0'
   extra-arg:
     minimum-version: '1.4.7'
   pr-review:

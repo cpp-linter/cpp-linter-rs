@@ -9,6 +9,7 @@
 [tidy-checks]: cli.md#-c-tidy-checks
 [style]: cli.md#-s-style
 [database]: cli.md#-p-database
+[auto-database]: cli.md#-auto-database
 [repo-root]: cli.md#-r-repo-root
 [pr-review]: cli.md#-p-pr-review
 [gen-patch]: cli.md#-gen-patch
@@ -190,6 +191,8 @@ changed environment variables, are not noticed.
 - [`--code-quality-file`][code-quality-file] writes clang-format and clang-tidy findings as a GitLab
   Code Quality report, to show them in GitLab merge requests.
 - clang-tidy results are cached, described above.
+- On a local run without [`--database`][database], cpp-linter uses a compile_commands.json that it
+  finds in the repository, or makes one with CMake. See [`--auto-database`][auto-database].
 - [`--fix`][fix] applies clang-tidy fixes too, and [`--gen-patch`][gen-patch] and
   [`--gen-patch-path`][gen-patch-path] produce one patch of the clang-format and clang-tidy fixes,
   described above.

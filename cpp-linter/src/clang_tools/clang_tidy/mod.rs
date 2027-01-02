@@ -26,6 +26,7 @@ use crate::{
 
 mod cache;
 mod cleanup;
+pub mod database;
 pub mod other_files;
 use cache::{TidyCache, TidyRun};
 use other_files::{FixedLine, OtherFileFix, Replacement, TidyFixes};
