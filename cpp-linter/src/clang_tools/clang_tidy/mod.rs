@@ -946,10 +946,22 @@ fn build_tidy_command(
         .ok_or(ClangCaptureError::ToolPathUnknown("clang-tidy"))?;
     let mut cmd = Command::new(cmd_path);
     cmd.current_dir(&clang_params.repo_root);
-    if !clang_params.tidy_checks.is_empty() {
+    let has_config = has_tidy_config(&clang_params.repo_root.join(&file.name));
+    if clang_params.tidy_checks.is_empty() {
+        if !has_config {
+            cmd.arg(format!("--config={RECOMMENDED_CONFIG}"));
+        }
+    } else if has_config {
         cmd.args(["-checks", &clang_params.tidy_checks]);
-    } else if !has_tidy_config(&clang_params.repo_root.join(&file.name)) {
-        cmd.arg(format!("--config={RECOMMENDED_CONFIG}"));
+    } else {
+        // clang-tidy 21 and older run the Clang Static Analyzer checks by default, which
+        // can take minutes for one file. Turn that default off; checks named after it
+        // still count. This would also turn off those of a `.clang-tidy` file, hence
+        // only without one.
+        cmd.args([
+            "-checks",
+            &format!("-clang-analyzer-*,{}", clang_params.tidy_checks),
+        ]);
     }
     if let Some(db) = &clang_params.database {
         cmd.args(["-p", &db.to_string_lossy()]);

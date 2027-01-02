@@ -515,9 +515,11 @@ pub struct TidyOptions {
     ///   file applies to are then checked with a small set of recommended checks.
     /// - The default does not add the Clang Static Analyzer checks
     ///   (`clang-analyzer-*`) because they can make clang-tidy many times slower.
-    ///   clang-tidy 22 and newer also leave them out of their own defaults.
-    ///   clang-tidy 21 and older still enable them unless `-clang-analyzer-*` is added.
     ///   Add `clang-analyzer-*` to this option or to a .clang-tidy file to enable them.
+    ///   clang-tidy 21 and older also enable them by themselves; cpp-linter turns
+    ///   that off for files that no .clang-tidy file applies to. A .clang-tidy file
+    ///   is used as clang-tidy reads it, so there it takes `-*` or
+    ///   `-clang-analyzer-*` in its 'Checks' to leave them out.
     ///
     /// See also clang-tidy docs for more info.
     #[cfg_attr(feature = "bin", arg(env = "CPP_LINTER_TIDY_CHECKS",
